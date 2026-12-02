@@ -19,8 +19,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$VersionName = '1.0',
-    [int]$VersionCode = 1,
+    [string]$VersionName = '1.1',
+    [int]$VersionCode = 2,
     [switch]$Release,
     [switch]$Install
 )
@@ -55,6 +55,25 @@ $appDir      = Join-Path $ApkBuilder "apps\$AppName"
     -VersionName $VersionName -VersionCode $VersionCode -Force
 
 $javaDir = Join-Path $appDir ("app\src\main\java\" + $PackageId.Replace('.', '\'))
+
+# --- Health-OS-Tagesbericht: Briefkasten (HealthOsInbox) ----------------------
+$manifestPath = Join-Path $appDir 'app\src\main\AndroidManifest.xml'
+$manifest = [System.IO.File]::ReadAllText($manifestPath)
+$manifest = Replace-Once $manifest '</activity>' @'
+</activity>
+
+        <!-- Briefkasten fuer den Tagesbericht: nur Apps mit derselben Signatur (HealthOsInbox.java) -->
+        <provider
+            android:name=".HealthOsInbox"
+            android:authorities="com.daniel.healthlog.inbox"
+            android:exported="true" />
+'@.TrimEnd() '</activity>'
+Write-TextNoBom -Path $manifestPath -Content $manifest
+foreach ($f in 'HealthOsInbox') {
+    $src = [System.IO.File]::ReadAllText((Join-Path $ProjectRoot "android-src\$f.java"))
+    $src = Replace-Once $src 'package __PACKAGE__;' "package $PackageId;" "package-Platzhalter in $f"
+    Write-TextNoBom -Path (Join-Path $javaDir "$f.java") -Content $src
+}
 
 # --- FileBridge.java -------------------------------------------------------
 $bridge = [System.IO.File]::ReadAllText((Join-Path $ProjectRoot 'android-src\FileBridge.java'))

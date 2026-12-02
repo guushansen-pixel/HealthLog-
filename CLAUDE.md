@@ -50,3 +50,10 @@ durchgeklickt. Signierte APK `dist/healthlog-1.0.apk`, **auf dem Gerät noch
 nicht getestet**. Der Skill-Abschnitt für das HEALTHLOG-Format ist
 geschrieben (`..\health-os-skills\health-os-debrief.skill`); aktiv wird er
 erst, wenn Daniel ihn in seinem Claude-Konto hochlädt.
+
+v1.1 (code 2, 2026-12-02): Sammelstelle fuer den Health-OS-Tagesbericht
+(`HealthOsInbox.java`, ContentProvider `com.daniel.healthlog.inbox`, nur
+Apps mit derselben Signatur; `HealthOsBridge.java` ist das Original der
+Senderklasse in sieben Apps). Karte „Tagesbericht für Claude“, Format
+`HEALTHOS-TAG` (im Debrief-Skill beschrieben). HealthLog zuerst
+installieren. Selbsttest 24/24; am Geraet ungetestet.

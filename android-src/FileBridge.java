@@ -38,6 +38,10 @@ public class FileBridge {
     private String pendingSave = null;
     private String picked = null;
 
+    /** Health-OS-Tagesbericht: was die anderen Apps fuer diesen Tag geliefert haben (JSON {paket: {text, at}}). */
+    @android.webkit.JavascriptInterface
+    public String inbox(String date) { return HealthOsInbox.list(activity, date == null ? "" : date); }
+
     FileBridge(Activity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;

@@ -166,6 +166,36 @@ function logText(d, ziel) {
   return L.join('\n') + '\n\nHEALTHLOG-JSON-START\n' + JSON.stringify(j) + '\nHEALTHLOG-JSON-ENDE';
 }
 
+// ---------------------------------------------------------------- Tagesbericht (seit v1.1)
+// Die anderen Apps legen ihren heutigen Export still in HealthLogs Briefkasten
+// (android-src/HealthOsInbox.java). Der Bericht buendelt ihn mit dem eigenen
+// HEALTHLOG-Text; jeder Teil behaelt sein Format, der Skill liest ihn einzeln.
+const HOS_APPS = [
+  ['com.daniel.koerperlabor', 'Körper-Labor'], ['com.daniel.gymcoach', 'Gym-Coach'], ['com.daniel.rehacoach', 'Reha-Coach'],
+  ['com.daniel.breathewell', 'Breathe Well'], ['com.daniel.sehkraft', 'Sehkraft'], ['com.daniel.lichtblick', 'Lichtblick'],
+  ['com.daniel.sorgenkompass', 'Sorgenkompass'],
+];
+function inboxFor(date) {
+  if (!NATIVE || !NATIVE.inbox) return {};
+  try { return JSON.parse(NATIVE.inbox(date)) || {}; } catch (e) { return {}; }
+}
+// Reine Formatfunktion: Kopfzeile, HEALTHLOG-Text, dann die Lieferungen in fester Reihenfolge.
+function reportText(d, ziel, inbox) {
+  const parts = HOS_APPS.filter(a => inbox[a[0]] && inbox[a[0]].text).map(a => inbox[a[0]].text.trim());
+  const names = HOS_APPS.filter(a => inbox[a[0]] && inbox[a[0]].text).map(a => a[1]);
+  return 'HEALTHOS-TAG ' + d.datum + ' (' + WD[wd(d.datum)] + ') · HealthLog' + (names.length ? ' + ' + names.join(', ') : '') +
+    '\n\n' + [logText(d, ziel)].concat(parts).join('\n\n');
+}
+function hmOf(ts) { const x = new Date(ts); return String(x.getHours()).padStart(2, '0') + ':' + String(x.getMinutes()).padStart(2, '0'); }
+function reportCard(d) {
+  const ib = inboxFor(d.datum), got = HOS_APPS.filter(a => ib[a[0]] && ib[a[0]].text);
+  if (!NATIVE || !NATIVE.inbox) return '';
+  return '<div class="card"><h2>Tagesbericht für Claude</h2><div class="small">' +
+    (got.length ? got.map(a => '✓ ' + esc(a[1]) + ' <span class="muted">' + hmOf(ib[a[0]].at) + '</span>').join(' · ') : '<span class="muted">Noch keine andere App hat heute geliefert.</span>') +
+    '</div><button class="block primary" data-a="report">Tagesbericht kopieren (HealthLog' + (got.length ? ' + ' + got.length + (got.length === 1 ? ' App' : ' Apps') : '') + ')</button>' +
+    '<div class="muted small" style="margin-top:6px">Ein Text für den Health-OS-Chat statt vieler einzelner. Die anderen Apps liefern still, sobald du dort etwas speicherst.</div></div>';
+}
+
 // ---------------------------------------------------------------- Zustand
 let cur = today(), follow = true;       // follow: "heute" laeuft ueber Mitternacht mit
 function getDay() { return db.days[cur] || emptyDay(cur); }
@@ -205,6 +235,13 @@ const ACT = {
   now(k) { mut(d => { d[k] = nowHM(); }); },
   copy(v, el) {
     copyText(logText(getDay(), db.settings.ziel), ok => {
+      if (ok) { db.settings.lastExport = today(); store(K.set, db.settings); }
+      el.textContent = ok ? 'Kopiert ✓ Jetzt im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen';
+    });
+  },
+  report(v, el) {
+    const d = getDay();
+    copyText(reportText(d, db.settings.ziel, inboxFor(d.datum)), ok => {
       if (ok) { db.settings.lastExport = today(); store(K.set, db.settings); }
       el.textContent = ok ? 'Kopiert ✓ Jetzt im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen';
     });
@@ -355,9 +392,9 @@ VIEWS.home = () => {
   h += '<div class="card"><h2>Notiz</h2><textarea data-f="notiz" placeholder="z. B. Top-Sätze, Besonderes">' + esc(d.notiz || '') + '</textarea></div>';
 
   h += '<div class="card"><div class="small" id="offen">' + offenHtml(d) + '</div>' +
-    '<button class="block primary" data-a="copy">Für Health-OS kopieren</button>' +
+    '<button class="block' + (NATIVE && NATIVE.inbox ? '' : ' primary') + '" data-a="copy">' + (NATIVE && NATIVE.inbox ? 'Nur HealthLog kopieren' : 'Für Health-OS kopieren') + '</button>' +
     '<div class="muted small" style="margin-top:6px">Danach in der Claude-App den Health-OS-Chat öffnen und einfügen. Geht auch mehrmals am Tag.</div>' +
-    '<button class="block" data-a="share">Teilen …</button></div>';
+    '<button class="block" data-a="share">Teilen …</button></div>' + reportCard(d);
   h += '<div class="nav"><button data-a="go" data-v="history">Verlauf</button><button data-a="go" data-v="settings">Einstellungen</button></div>';
   view.innerHTML = h;
 };
@@ -403,6 +440,8 @@ function hlTests() {
   const full = { datum: '2026-11-13', mahlzeiten: [{ zeit: '19:00', was: 'Döner', protein_g: 40 }, { zeit: '12:15', was: 'Skyr-Bowl', protein_g: 83 }],
     flohsamen: true, supps_ok: true, meditation_ok: false, reveri_ok: false, atmung_ok: false, lesen_ok: true, alkohol: false, abends_gearbeitet: false,
     gewicht: 85.9, stress_n: 3, me_time_min: 120, arbeitsende: '18:40', training_typ: 'Tag A' };
+  { const dd = emptyDay('2026-12-02'); const rt = reportText(dd, 135, { 'com.daniel.gymcoach': { text: 'GYMCOACH 2026-12-02\nBankdrücken', at: 1 }, 'com.daniel.koerperlabor': { text: 'KOERPERLABOR 2026-12-02', at: 1 }, 'com.fremd.app': { text: 'X', at: 1 } });
+    t('Tagesbericht: Kopf, Reihenfolge, nur bekannte Apps', rt.startsWith('HEALTHOS-TAG 2026-12-02') && rt.includes('HealthLog + Körper-Labor, Gym-Coach') && rt.indexOf('HEALTHLOG 2026-12-02') < rt.indexOf('KOERPERLABOR') && rt.indexOf('KOERPERLABOR') < rt.indexOf('GYMCOACH') && !rt.includes('\nX'), rt.slice(0, 80)); }
   t('Freitag komplett: nichts offen', openItems(full).length === 0, openItems(full).join());
   t('leerer Werktag: 14 Pflichtpunkte', openItems(emptyDay('2026-11-13')).length === 14, openItems(emptyDay('2026-11-13')).length);
   t('Samstag: Arbeitsende keine Pflicht', openItems(emptyDay('2026-11-14')).indexOf('Arbeitsende') < 0 && openItems(emptyDay('2026-11-14')).length === 13);
