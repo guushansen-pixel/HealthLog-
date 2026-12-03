@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4 (code 5) – 2026-12-03
+
+- **Routinen** (Upgrade 4): Karte „Routinen“ auf der Startseite mit Morgen- und Abendroutine. HealthLog öffnet die Apps der Reihe nach (im eigenen Task, „Zurück“ auf der Startseite der App führt hierher zurück). Hat die App seit dem Start der Routine an den Tagesbericht geliefert, ist der Schritt erledigt und die nächste startet nach 4 s (Halt möglich); sonst fragt HealthLog „Erledigt?“.
+- Schritte: alle eigenen Apps plus „HealthLog: Tag eintragen“ (Leiste unten führt zurück) und „Tagesbericht“ (kopiert ihn und öffnet die Claude-App). Vorschlag Morgen: Körper-Labor, Breathe Well, Routinen-Coach, Lichtblick, Tag eintragen; Abend: Lichtblick, Reha-Coach, Tag eintragen, Tagesbericht, Klangraum. „Ablauf bearbeiten“: Name, Reihenfolge, Schritte. Routinen sind im Backup.
+- Brücke `appsInstalled`, `launchApp` (nur com.daniel.* und die Claude-App), `<queries>` im Manifest. Web: `RT_APPS`, `rtSteps`, `rtNext`, `rtGo`, `rtCheckReturn`, `rtBar`; Test mit `window.HL_FAKE_LAUNCH`.
+
 ## 1.3 (code 4) – 2026-12-03
 
 - **Sprachbefehle aus Fundus:** Der Briefkasten nimmt unter `content://com.daniel.healthlog.inbox/cmd` Befehle an (Protein, Haken, Stress/Energie/Gewicht/Me-Time/Ellbogen, Training, Arbeitsende/Kaffee), nur von Apps mit Daniels Signatur. HealthLog wendet sie beim Sichtbarwerden an (`applyCommands`/`applyCmd`, Wertebereiche geprüft).

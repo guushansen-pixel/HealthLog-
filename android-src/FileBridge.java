@@ -50,6 +50,41 @@ public class FileBridge {
     @android.webkit.JavascriptInterface
     public void publishStatus(String json) { if (json != null && json.length() < 100000) HealthOsInbox.publishStatus(activity, json); }
 
+    // ---- Routinen (seit v1.4): Apps der Reihe nach oeffnen -----------------
+    private static boolean allowedPkg(String p) { return p != null && (p.matches("com\\.daniel\\.[a-z0-9]+") || "com.anthropic.claude".equals(p)); }
+
+    /** Welche der Pakete (JSON-Array) installiert sind, als JSON-Array. */
+    @android.webkit.JavascriptInterface
+    public String appsInstalled(String json) {
+        org.json.JSONArray out = new org.json.JSONArray();
+        try {
+            org.json.JSONArray in = new org.json.JSONArray(json);
+            for (int i = 0; i < in.length(); i++) {
+                String p = in.optString(i);
+                if (allowedPkg(p) && activity.getPackageManager().getLaunchIntentForPackage(p) != null) out.put(p);
+            }
+        } catch (Exception e) { /* leer */ }
+        return out.toString();
+    }
+
+    /**
+     * Eine von Daniels Apps oeffnen. Ohne NEW_TASK landet sie in HealthLogs
+     * Task: "Zurueck" auf ihrer Startseite beendet sie und fuehrt hierher
+     * zurueck, wo die Routine weitergeht. Claude oeffnet normal (eigener Task).
+     */
+    @android.webkit.JavascriptInterface
+    public boolean launchApp(String pkg) {
+        if (!allowedPkg(pkg)) return false;
+        final Intent i = activity.getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) return false;
+        if (pkg.startsWith("com.daniel.")) i.setFlags(i.getFlags() & ~Intent.FLAG_ACTIVITY_NEW_TASK);
+        activity.runOnUiThread(() -> {
+            try { activity.startActivity(i); }
+            catch (Exception e) { Toast.makeText(activity, "App laesst sich nicht oeffnen", Toast.LENGTH_SHORT).show(); }
+        });
+        return true;
+    }
+
     FileBridge(Activity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;

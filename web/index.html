@@ -45,6 +45,12 @@ details summary { color: var(--muted); font-size: 13px; padding: 4px 0; }
 .nav { display: flex; gap: 8px; } .nav button { flex: 1; }
 #modal { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.6); display: flex; align-items: flex-end; justify-content: center; }
 #modal[hidden] { display: none; }
+#rtbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--sab) + 12px); z-index: 10; width: calc(100% - 28px); max-width: 532px;
+  background: var(--acc); color: #06201D; border: 0; border-radius: 14px; padding: 13px 14px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,.4); text-align: left; }
+#rtbar b { float: right; }
+body.hasbar #app { padding-bottom: calc(var(--sab) + 90px); }
+.rtp { border-color: var(--acc); } .acc { color: var(--acc); }
+select { font: inherit; color: var(--txt); background: #0E1319; border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; width: 100%; }
 #modal > div { background: var(--card); width: 100%; max-width: 560px; border-radius: 16px 16px 0 0; padding: 16px 16px calc(var(--sab) + 16px); }
 #modal h3 { margin: 0 0 6px; }
 .btns { display: flex; gap: 8px; margin-top: 12px; } .btns button { flex: 1; }
@@ -531,13 +537,14 @@ function mealDialog(i) {
 }
 
 // ---------------------------------------------------------------- Backup
-function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps }); }
+function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps, routines: db.routines }); }
 function importText(text) {
   let d; try { d = JSON.parse(text); } catch (e) { return 'Kein gültiger Export (kein JSON).'; }
   if (!d || d.app !== 'healthlog' || !d.days || typeof d.days !== 'object' || Array.isArray(d.days)) return 'Das ist kein HealthLog-Export.';
   db.settings = Object.assign({}, DEFAULT_SETTINGS, d.settings || {}); db.days = d.days; migrate(); saveAll();
   if (d.metrics && typeof d.metrics === 'object') { db.metrics = d.metrics; saveMetrics(); }
   if (Array.isArray(d.experiments)) { db.exps = d.experiments; saveExps(); }
+  if (Array.isArray(d.routines) && d.routines.every(r => r && r.id && Array.isArray(r.steps))) { db.routines = d.routines; saveRoutines(); }
   return null;
 }
 function exportDialog() {
@@ -588,6 +595,7 @@ VIEWS.home = () => {
   let h = '';
   if (!saveOk) h += '<div class="card small bad">Speichern ist fehlgeschlagen. Bitte in den Einstellungen ein Backup als Text kopieren.</div>';
   if (window.HL_TEST) h += '<div class="card small" id="selftest">Selbsttest: ' + HL_TEST.ok + ' OK, ' + HL_TEST.fail + ' Fehler</div>';
+  if (cur === today()) h += rtHomeCard();
 
   h += '<div class="card"><h2>Protein</h2><div class="row"><div class="big grow">' + Math.round(sum) + ' g</div><div class="muted small">Untergrenze ' + s.ziel + ' g' +
     (sum >= s.ziel ? ' <span class="good">erreicht ✓</span>' : ', noch ' + Math.round(s.ziel - sum)) + '</div></div>' +
@@ -694,24 +702,221 @@ VIEWS.settings = () => {
     s.vorlagen.map((t, i) => '<div class="item"><div class="grow">' + esc(t.was) + '</div><b>' + t.g + ' g</b><button class="ghost small" data-a="deltpl" data-v="' + i + '">✕</button></div>').join('') +
     '<div class="row" style="margin-top:8px"><input type="text" id="t-was" placeholder="Name" class="grow"><input type="number" id="t-g" placeholder="g" class="short" inputmode="decimal"><button data-a="addtpl">+</button></div></div>' +
     '<div class="card"><h2>Daten</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
-    '<div class="muted small">HealthLog v1.3 · Daten bleiben auf dem Gerät, bis du sie kopierst.</div>';
+    '<div class="muted small">HealthLog v1.4 · Daten bleiben auf dem Gerät, bis du sie kopierst.</div>';
 };
+
+// ---------------------------------------------------------------- Routinen (seit v1.4)
+// Morgen- und Abendablauf über mehrere Apps. HealthLog öffnet die nächste App in
+// seinem eigenen Task; "Zurück" auf deren Startseite führt hierher zurück. Liefert
+// die App seit dem Start der Routine in den Briefkasten, ist der Schritt erledigt
+// und die nächste App startet nach kurzem Countdown; sonst fragt HealthLog nach.
+const KR = { r: 'healthlog.routines.v1', run: 'healthlog.routineruns.v1' };
+const RT_APPS = {
+  'com.daniel.koerperlabor': ['Körper-Labor', 'Morgen-Check', true],
+  'com.daniel.breathewell': ['Breathe Well', 'Atmen', true],
+  'com.daniel.routinencoach': ['Routinen-Coach', 'Bewegung', false],
+  'com.daniel.sehkraft': ['Sehkraft', 'Augentraining', true],
+  'com.daniel.gymcoach': ['Gym-Coach', 'Training', true],
+  'com.daniel.rehacoach': ['Reha-Coach', 'Ellbogen', true],
+  'com.daniel.lichtblick': ['Lichtblick', 'Journal', true],
+  'com.daniel.sorgenkompass': ['Sorgenkompass', 'Sorgenzeit', true],
+  'com.daniel.klangraum': ['Klangraum', 'Einschlafklänge', false],
+  'com.daniel.zirkus': ['Zirkus', 'Gedächtnis und Logik', false],
+  'com.daniel.fundus': ['Fundus', 'Hör-Briefing, Karten', false],
+  'hl:tag': ['HealthLog', 'Tag eintragen', false],
+  'hl:bericht': ['Tagesbericht', 'kopieren, Claude öffnen', false],
+};
+const RT_DEFAULT = [
+  { id: 'morgen', icon: '☀', name: 'Morgenroutine', steps: ['com.daniel.koerperlabor', 'com.daniel.breathewell', 'com.daniel.routinencoach', 'com.daniel.lichtblick', 'hl:tag'] },
+  { id: 'abend', icon: '☾', name: 'Abendroutine', steps: ['com.daniel.lichtblick', 'com.daniel.rehacoach', 'hl:tag', 'hl:bericht', 'com.daniel.klangraum'] },
+];
+db.routines = load(KR.r, null) || JSON.parse(JSON.stringify(RT_DEFAULT));
+db.rtRuns = load(KR.run, {});
+let rtId = (new Date().getHours() >= 15 ? 'abend' : 'morgen'), rtPrompt = null, rtTimer = 0, rtInst = null;
+function saveRoutines() { store(KR.r, db.routines); }
+function saveRuns() { const keep = addDays(today(), -14); Object.keys(db.rtRuns).forEach(k => { if (k < keep) delete db.rtRuns[k]; }); store(KR.run, db.rtRuns); }
+/** Stand jedes Schritts: done | skip | open; auto = an einer Lieferung seit dem Start erkannt. Rein (Selbsttest). */
+function rtSteps(r, run, inbox) {
+  run = run || { st: {} };
+  return r.steps.map((key, i) => {
+    const a = RT_APPS[key] || [key, '', false], m = run.st && run.st[i];
+    const got = !!(a[2] && run.started && inbox && inbox[key] && inbox[key].at >= run.started);
+    return { i, key, name: a[0], hint: a[1], delivers: a[2], state: m === 'done' || m === 'skip' ? m : m === 'open' ? 'open' : got ? 'done' : 'open', auto: !m && got, at: got ? inbox[key].at : 0 };
+  });
+}
+function rtNext(steps) { const s = steps.find(x => x.state === 'open'); return s ? s.i : -1; }
+function rtR() { return db.routines.find(x => x.id === rtId) || db.routines[0]; }
+function rtRun(rid) { return (db.rtRuns[today()] || {})[rid] || null; }
+function rtEnsure(r) { const runs = db.rtRuns[today()] || (db.rtRuns[today()] = {}); return runs[r.id] || (runs[r.id] = { started: Date.now(), st: {}, cur: -1 }); }
+/** Heute laufende Routine (gestartet vor < 4 h, noch offene Schritte) oder null. */
+function rtActive() {
+  const ib = inboxFor(today());
+  for (const r of db.routines) {
+    const run = rtRun(r.id);
+    if (run && Date.now() - run.started < 4 * 3600e3 && rtNext(rtSteps(r, run, ib)) >= 0) return { r, run };
+  }
+  return null;
+}
+function rtInstalled() {
+  if (rtInst || !NATIVE || !NATIVE.appsInstalled) return rtInst;
+  try { rtInst = new Set(JSON.parse(NATIVE.appsInstalled(JSON.stringify(Object.keys(RT_APPS).filter(k => k.startsWith('com.')))))); } catch (e) { rtInst = null; }
+  return rtInst;
+}
+function rtLaunch(key) {
+  if (window.HL_FAKE_LAUNCH) { window.HL_FAKE_LAUNCH.push(key); return true; }
+  return !!(NATIVE && NATIVE.launchApp && NATIVE.launchApp(key));
+}
+/** Schritt i starten: App öffnen, HealthLog-Seite zeigen oder Tagesbericht kopieren. */
+function rtGo(i) {
+  const r = rtR(), run = rtEnsure(r), key = r.steps[i];
+  clearTimeout(rtTimer); rtPrompt = null;
+  if (key == null) return render('routine');
+  run.cur = i; run.launched = Date.now(); saveRuns();
+  if (key === 'hl:tag') { cur = today(); follow = true; location.hash = '#home'; return; }
+  if (key === 'hl:bericht') {
+    copyText(reportText(db.days[today()] || emptyDay(today()), db.settings.ziel, inboxFor(today())), ok => {
+      if (ok) { db.settings.lastExport = today(); store(K.set, db.settings); run.st[i] = 'done'; }
+      run.cur = -1; saveRuns();
+      rtPrompt = { i, msg: ok ? 'Tagesbericht kopiert ✓ Im Claude-Chat einfügen, dann hierher zurück.' : 'Kopieren fehlgeschlagen.' };
+      render('routine');
+      if (ok) rtLaunch('com.anthropic.claude');
+    });
+    return;
+  }
+  if (!rtLaunch(key)) { run.cur = -1; saveRuns(); rtPrompt = { i, msg: (RT_APPS[key] || [key])[0] + ' lässt sich nicht öffnen (nicht installiert?).' }; render('routine'); }
+}
+/** Nach "Zurück" aus einer App: erledigt (Lieferung) → Countdown zur nächsten, sonst nachfragen. */
+function rtCheckReturn() {
+  const r = rtR(), run = rtRun(r.id);
+  if (!run || !(run.cur >= 0)) return false;
+  const key = r.steps[run.cur];
+  if (key === 'hl:tag' || key === 'hl:bericht' || Date.now() - (run.launched || 0) < 1500) return false;
+  const i = run.cur, st = rtSteps(r, run, inboxFor(today()))[i];
+  run.cur = -1;
+  if (st && st.state === 'done') { run.st[i] = 'done'; rtPrompt = { i, auto: true }; } else rtPrompt = { i, ask: true };
+  saveRuns();
+  if (rtPrompt.auto) rtCountdown();   // vor dem Zeichnen, damit der Countdown gleich sichtbar ist
+  if (location.hash !== '#routine') location.hash = '#routine'; else render('routine');
+  return true;
+}
+function rtCountdown() {
+  const r = rtR(), n = rtNext(rtSteps(r, rtRun(r.id), inboxFor(today())));
+  if (!rtPrompt || n < 0) return;
+  rtPrompt.n = n; rtPrompt.left = 4;
+  const tick = () => {
+    if (!rtPrompt || rtPrompt.n !== n || location.hash !== '#routine') return;
+    if (--rtPrompt.left <= 0) return rtGo(n);
+    const el = $('rt-left'); if (el) el.textContent = rtPrompt.left;
+    rtTimer = setTimeout(tick, 1000);
+  };
+  clearTimeout(rtTimer); rtTimer = setTimeout(tick, 1000);
+}
+function rtHomeCard() {
+  const ib = inboxFor(today());
+  return '<div class="card"><h2>Routinen</h2><div class="row">' + db.routines.map(r => {
+    const s = rtSteps(r, rtRun(r.id), ib), d = s.filter(x => x.state !== 'open').length;
+    return '<button class="grow" data-a="rtopen" data-v="' + esc(r.id) + '">' + esc(r.icon + ' ' + r.name) + ' <span class="muted small">' + d + '/' + s.length + '</span></button>';
+  }).join('') + '</div></div>';
+}
+VIEWS.routine = () => {
+  const r = rtR(), run = rtRun(r.id), steps = rtSteps(r, run, inboxFor(today())), inst = rtInstalled();
+  const n = rtNext(steps), doneN = steps.filter(s => s.state !== 'open').length;
+  let h = '<div class="chips" style="margin:6px 0">' + db.routines.map(x => chip(x.icon + ' ' + x.name, x.id === r.id ? 'on' : '', 'rtpick', x.id)).join('') + '</div>';
+  const p = rtPrompt, ps = p && steps[p.i];
+  if (p && ps) {
+    h += '<div class="card rtp">';
+    if (p.msg) h += '<div>' + esc(p.msg) + '</div>';
+    else if (p.ask) h += '<div><b>Zurück aus ' + esc(ps.name) + '.</b> Erledigt?</div><div class="row" style="margin-top:8px"><button class="grow primary" data-a="rtdone" data-v="' + p.i + '">✓ Erledigt, weiter</button><button data-a="rtgo" data-v="' + p.i + '">Nochmal</button><button class="ghost" data-a="rtskip" data-v="' + p.i + '">Auslassen</button></div>';
+    else if (p.auto) h += '<div class="good"><b>✓ ' + esc(ps.name) + ' erledigt.</b></div>' + (p.n >= 0 && steps[p.n] ? '<div class="row" style="margin-top:8px"><div class="grow">Weiter mit ' + esc(steps[p.n].name) + ' in <b id="rt-left">' + p.left + '</b> s</div><button data-a="rthalt">Halt</button></div>' : '');
+    h += '</div>';
+  }
+  h += '<div class="card"><h2>' + esc(r.name) + ' · ' + doneN + '/' + steps.length + '</h2>' + steps.map(s => {
+    const miss = inst && s.key.startsWith('com.') && !inst.has(s.key);
+    const ic = s.state === 'done' ? '<span class="good">✓</span>' : s.state === 'skip' ? '<span class="muted">↷</span>' : s.i === n ? '<span class="acc">▶</span>' : '<span class="muted">○</span>';
+    return '<div class="item"' + (miss ? ' style="opacity:.5"' : '') + '>' + ic + '<div class="grow">' + esc(s.name) + ' <span class="muted small">' + esc(s.hint) +
+      (s.auto ? ' · geliefert ' + hmOf(s.at) : '') + (miss ? ' · nicht installiert' : '') + '</span></div>' +
+      (s.state === 'open' ? '<button class="small" data-a="rtgo" data-v="' + s.i + '">Öffnen</button>' : '<button class="ghost small" data-a="rtundo" data-v="' + s.i + '" aria-label="wieder offen">↺</button>') + '</div>';
+  }).join('');
+  h += n >= 0 ? '<button class="block primary" data-a="rtgo" data-v="' + n + '">' + (doneN ? 'Weiter: ' : 'Start: ') + esc(steps[n].name) + ' öffnen</button>'
+    : '<div class="good" style="margin-top:10px"><b>Alles erledigt ✓</b></div>';
+  h += '<div class="muted small" style="margin-top:8px">In der App fertig? Zurückwischen, dann geht es hier weiter. Apps, die an den Tagesbericht liefern, hakt HealthLog selbst ab.</div></div>';
+  h += '<div class="row"><button class="grow ghost" data-a="rtedit">Ablauf bearbeiten</button>' + (run ? '<button class="grow ghost" data-a="rtreset">Neu beginnen</button>' : '') + '</div>';
+  view.innerHTML = h;
+};
+/** Leiste unten, solange eine Routine läuft und eine andere Seite offen ist. */
+function rtBar(name) {
+  const old = $('rtbar'); if (old) old.remove();
+  document.body.classList.remove('hasbar');
+  if (name === 'routine') return;
+  const a = rtActive(); if (!a) return;
+  document.body.classList.add('hasbar');
+  const steps = rtSteps(a.r, a.run, inboxFor(today())), d = steps.filter(s => s.state !== 'open').length;
+  const onTag = a.run.cur >= 0 && a.r.steps[a.run.cur] === 'hl:tag';
+  const b = document.createElement('button');
+  b.id = 'rtbar'; b.dataset.a = 'rtback'; b.dataset.v = a.r.id;
+  b.innerHTML = esc(a.r.icon + ' ' + a.r.name) + ' · ' + d + '/' + steps.length + ' <b>' + (onTag ? '✓ Eingetragen, weiter ›' : 'Zur Routine ›') + '</b>';
+  document.body.appendChild(b);
+}
+function rtEditDialog() {
+  const r = rtR(); let steps = r.steps.slice();
+  const draw = m => {
+    m.querySelector('#r-list').innerHTML = steps.map((k, i) => '<div class="item"><div class="grow">' + esc((RT_APPS[k] || [k])[0]) + ' <span class="muted small">' + esc((RT_APPS[k] || ['', ''])[1]) + '</span></div>' +
+      (i ? '<button class="ghost small" data-up="' + i + '" aria-label="nach oben">↑</button>' : '') + '<button class="ghost small" data-del="' + i + '" aria-label="entfernen">✕</button></div>').join('') || '<div class="muted small">Noch keine Schritte.</div>';
+  };
+  openModal('<h3>Ablauf bearbeiten</h3><label class="f">Name</label><input type="text" id="r-name" value="' + esc(r.name) + '"><div id="r-list"></div>' +
+    '<label class="f">Schritt hinzufügen</label><select id="r-add"><option value="">– wählen –</option>' + Object.keys(RT_APPS).map(k => '<option value="' + k + '">' + esc(RT_APPS[k][0] + ' · ' + RT_APPS[k][1]) + '</option>').join('') + '</select>' +
+    '<div class="btns"><button class="ghost" id="r-def">Vorschlag</button><button class="ghost" id="r-x">Abbrechen</button><button class="primary" id="r-ok">Speichern</button></div>', m => {
+    draw(m);
+    m.querySelector('#r-list').onclick = e => {
+      const u = e.target.closest('[data-up]'), d = e.target.closest('[data-del]');
+      if (u) { const i = +u.dataset.up; [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]]; }
+      if (d) steps.splice(+d.dataset.del, 1);
+      draw(m);
+    };
+    m.querySelector('#r-add').onchange = e => { if (e.target.value && steps.length < 12) { steps.push(e.target.value); draw(m); } e.target.value = ''; };
+    m.querySelector('#r-def').onclick = () => { const d = RT_DEFAULT.find(x => x.id === r.id); if (d) { steps = d.steps.slice(); draw(m); } };
+    m.querySelector('#r-x').onclick = closeModal;
+    m.querySelector('#r-ok').onclick = () => {
+      r.name = m.querySelector('#r-name').value.trim().slice(0, 40) || r.name; r.steps = steps;
+      saveRoutines(); delete (db.rtRuns[today()] || {})[r.id]; saveRuns(); rtPrompt = null; closeModal(); render('routine');
+    };
+  });
+}
+Object.assign(ACT, {
+  rtopen(v) { rtId = v; rtPrompt = null; location.hash = '#routine'; },
+  rtpick(v) { rtId = v; rtPrompt = null; clearTimeout(rtTimer); render('routine'); },
+  rtgo(v) { rtGo(+v); },
+  rtdone(v) { const r = rtR(), run = rtEnsure(r); run.st[+v] = 'done'; saveRuns(); rtPrompt = null; const n = rtNext(rtSteps(r, run, inboxFor(today()))); if (n >= 0) rtGo(n); else render('routine'); },
+  rtskip(v) { const run = rtEnsure(rtR()); run.st[+v] = 'skip'; saveRuns(); rtPrompt = null; render('routine'); },
+  rtundo(v) { const run = rtEnsure(rtR()); run.st[+v] = 'open'; saveRuns(); rtPrompt = null; render('routine'); },
+  rthalt() { clearTimeout(rtTimer); rtPrompt = null; render('routine'); },
+  rtreset() { delete (db.rtRuns[today()] || {})[rtR().id]; saveRuns(); rtPrompt = null; clearTimeout(rtTimer); render('routine'); },
+  rtedit() { rtEditDialog(); },
+  rtback(v) {
+    rtId = v; const r = rtR(), run = rtEnsure(r);
+    if (run.cur >= 0 && r.steps[run.cur] === 'hl:tag') { const i = run.cur; run.st[i] = 'done'; run.cur = -1; saveRuns(); rtPrompt = { i, auto: true }; location.hash = '#routine'; rtCountdown(); }
+    else location.hash = '#routine';
+  },
+});
 
 function render(name) {
   if (!VIEWS[name]) name = 'home';
   const home = name === 'home';
-  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : 'Einstellungen';
+  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : name === 'routine' ? 'Routine' : 'Einstellungen';
   $('hl').textContent = '‹'; $('hl').onclick = home ? ACT.prev : () => history.back();
   $('hr').textContent = home && cur < today() ? '›' : ''; $('hr').onclick = home ? ACT.next : null;
   VIEWS[name]();
+  rtBar(name);
 }
 function route() { const h = (location.hash || '#home').slice(1); render(h); if (h !== 'home') window.scrollTo(0, 0); }
 window.addEventListener('hashchange', route);
 // Bleibt die App ueber Nacht offen, springt "heute" beim Zurueckkommen mit.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  const n = applyCommands();
-  if (follow && cur !== today()) { cur = today(); route(); } else if (n) route();
+  applyCommands();
+  rtInst = null;
+  if (follow && cur !== today()) cur = today();
+  if (!rtCheckReturn()) route();   // neu zeichnen: Lieferungen und Routine-Stand können sich geändert haben
   publishSoon();
 });
 
@@ -773,6 +978,11 @@ function hlTests() {
     const c = applyCmd(days, { cmd: 'value', k: 'stress_n', v: 9, date: '2026-12-03' }), d2 = applyCmd(days, { cmd: 'flag', k: 'hack', v: true, date: '2026-12-03' });
     const e2 = applyCmd(days, { cmd: 'train', v: 'Tag A', date: '2026-12-03' }), dd = days['2026-12-03'];
     t('Sprachbefehle: anwenden und pruefen', a && b && !c && !d2 && e2 && proteinSum(dd) === 40 && dd.supps_ok === true && dd.stress_n === undefined && dd.training_typ === 'Tag A' && !('hack' in dd)); }
+  { const r = { id: 'x', steps: ['com.daniel.koerperlabor', 'com.daniel.routinencoach', 'hl:tag'] }, run = { started: 1000, st: { 1: 'skip' } };
+    const s1 = rtSteps(r, run, { 'com.daniel.koerperlabor': { at: 2000 } }), s2 = rtSteps(r, run, { 'com.daniel.koerperlabor': { at: 500 } });
+    const s3 = rtSteps(r, { started: 1000, st: { 0: 'open' } }, { 'com.daniel.koerperlabor': { at: 2000 } });
+    t('Routine: Lieferung seit Start hakt ab, aeltere nicht', s1[0].state === 'done' && s1[0].auto && s2[0].state === 'open' && s1[1].state === 'skip' && rtNext(s1) === 2 && rtNext(s2) === 0 && s3[0].state === 'open');
+    t('Routine: ohne Lauf alles offen, leer = fertig', rtSteps(r, null, {}).every(x => x.state === 'open') && rtNext(rtSteps({ steps: [] }, null, {})) === -1 && RT_DEFAULT.every(x => x.steps.every(k => RT_APPS[k]))); }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };

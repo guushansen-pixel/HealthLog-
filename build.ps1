@@ -19,8 +19,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$VersionName = '1.3',
-    [int]$VersionCode = 4,
+    [string]$VersionName = '1.4',
+    [int]$VersionCode = 5,
     [switch]$Release,
     [switch]$Install
 )
@@ -59,6 +59,25 @@ $javaDir = Join-Path $appDir ("app\src\main\java\" + $PackageId.Replace('.', '\'
 # --- Health-OS-Tagesbericht: Briefkasten (HealthOsInbox) ----------------------
 $manifestPath = Join-Path $appDir 'app\src\main\AndroidManifest.xml'
 $manifest = [System.IO.File]::ReadAllText($manifestPath)
+# Routinen (seit v1.4): die Apps, die HealthLog der Reihe nach oeffnet, sichtbar machen.
+$manifest = Replace-Once $manifest '<application' @'
+<queries>
+        <package android:name="com.daniel.koerperlabor" />
+        <package android:name="com.daniel.breathewell" />
+        <package android:name="com.daniel.routinencoach" />
+        <package android:name="com.daniel.sehkraft" />
+        <package android:name="com.daniel.gymcoach" />
+        <package android:name="com.daniel.rehacoach" />
+        <package android:name="com.daniel.lichtblick" />
+        <package android:name="com.daniel.sorgenkompass" />
+        <package android:name="com.daniel.klangraum" />
+        <package android:name="com.daniel.zirkus" />
+        <package android:name="com.daniel.fundus" />
+        <package android:name="com.anthropic.claude" />
+    </queries>
+
+    <application
+'@.TrimEnd() '<application'
 $manifest = Replace-Once $manifest '</activity>' @'
 </activity>
 
