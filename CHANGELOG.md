@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3 (code 4) – 2026-12-03
+
+- **Sprachbefehle aus Fundus:** Der Briefkasten nimmt unter `content://com.daniel.healthlog.inbox/cmd` Befehle an (Protein, Haken, Stress/Energie/Gewicht/Me-Time/Ellbogen, Training, Arbeitsende/Kaffee), nur von Apps mit Daniels Signatur. HealthLog wendet sie beim Sichtbarwerden an (`applyCommands`/`applyCmd`, Wertebereiche geprüft).
+- **Stand freigeben:** `publishStatus` legt nach jedem Speichern den Tagesstand ab (Protein, Haken, Werte, offene Punkte, Vorlagen, Experiment – ohne Notiz); `query …/status` liefert ihn samt ausstehender Befehle und den Lieferungen der letzten 7 Tage.
+
 ## 1.2 (code 3) – 2026-12-03
 
 - **Was hilft?** (neue Seite, Knopf unten): vergleicht Tage mit und ohne eine Gewohnheit (Atmung, Alkohol, Training, Reha, Lichtblick, Stress-Übung, Kaffee spät …) bei Energie, Stress, Morgen-HRV und -Puls (Körper-Labor), Lichtblick-Stimmung und Ellbogen. Morgenwerte zählen zum Vortag. Mindestens 4 Tage je Seite; nur Zahlen, keine Empfehlung.

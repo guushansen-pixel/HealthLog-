@@ -42,6 +42,14 @@ public class FileBridge {
     @android.webkit.JavascriptInterface
     public String inbox(String date) { return HealthOsInbox.list(activity, date == null ? "" : date); }
 
+    /** Sprachassistent (Fundus): ausstehende Befehle holen (JSON-Array) und leeren. */
+    @android.webkit.JavascriptInterface
+    public String takeCommands() { return HealthOsInbox.takeCommands(activity); }
+
+    /** Tagesstand fuer den Sprachassistenten freigeben (liest nur Fundus mit Daniels Signatur). */
+    @android.webkit.JavascriptInterface
+    public void publishStatus(String json) { if (json != null && json.length() < 100000) HealthOsInbox.publishStatus(activity, json); }
+
     FileBridge(Activity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;

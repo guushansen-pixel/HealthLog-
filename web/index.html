@@ -80,7 +80,7 @@ const SEED_VORLAGEN = [
 const DEFAULT_SETTINGS = { schema: 1, ziel: 135, vorlagen: SEED_VORLAGEN, lastExport: null };
 let saveOk = true;
 function load(k, fb) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? fb : v; } catch (e) { return fb; } }
-function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { saveOk = false; } }
+function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { saveOk = false; } if (typeof publishSoon === 'function' && k !== 'healthlog.metrics.v1') publishSoon(); }
 const db = { settings: Object.assign({}, DEFAULT_SETTINGS, load(K.set, {})), days: load(K.days, {}) };
 function saveAll() { store(K.set, db.settings); store(K.days, db.days); }
 function migrate() { if (!db.settings.schema) db.settings.schema = 1; }
@@ -351,6 +351,39 @@ function parseExpProposal(text) {
   if (!m) return null;
   try { const j = JSON.parse(m[0]); if (!j.name) return null; return { name: String(j.name).slice(0, 80), days: [7, 14, 21, 28].indexOf(+j.tage) >= 0 ? +j.tage : 14, ziel: j.ziel ? String(j.ziel).slice(0, 160) : '' }; } catch (e) { return null; }
 }
+// ---------------------------------------------------------------- Sprachbefehle (seit v1.3)
+// Fundus (Gespraech) schickt Befehle ueber den Briefkasten; HealthLog wendet sie
+// beim Sichtbarwerden an und gibt danach seinen Tagesstand frei.
+const VALUE_KEYS = { stress_n: [1, 5], energie_n: [1, 5], gewicht: [30, 250], me_time_min: [0, 600], ellbogen_n: [0, 10], padel_min: [0, 300] };
+/** Einen Befehl auf die Tage anwenden; liefert true, wenn sich etwas geaendert hat. Rein (Selbsttest). */
+function applyCmd(days, c) {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(c.date || '') ? c.date : today();
+  const d = days[date] || (days[date] = emptyDay(date));
+  if (c.cmd === 'protein' && +c.g > 0 && +c.g < 300) { d.mahlzeiten.push({ zeit: /^\d{2}:\d{2}$/.test(c.zeit || '') ? c.zeit : nowHM(), was: String(c.was || 'per Sprache').slice(0, 60), protein_g: +c.g }); return true; }
+  if (c.cmd === 'flag' && FLAGS.some(f => f[0] === c.k)) { d[c.k] = !!c.v; return true; }
+  if (c.cmd === 'value' && VALUE_KEYS[c.k]) { const v = +c.v, r = VALUE_KEYS[c.k]; if (!(v >= r[0] && v <= r[1])) return false; d[c.k] = v; return true; }
+  if (c.cmd === 'train' && TRAINING.indexOf(c.v) >= 0) { d.training_typ = c.v; return true; }
+  if (c.cmd === 'time' && (c.k === 'arbeitsende' || c.k === 'koffein_zuletzt') && /^\d{2}:\d{2}$/.test(c.v || '')) { d[c.k] = c.v; return true; }
+  return false;
+}
+function applyCommands() {
+  if (!NATIVE || !NATIVE.takeCommands) return 0;
+  let list = []; try { list = JSON.parse(NATIVE.takeCommands()) || []; } catch (e) { return 0; }
+  let n = 0; list.forEach(c => { if (applyCmd(db.days, c)) n++; });
+  if (n) store(K.days, db.days);
+  return n;
+}
+/** Was der Sprachassistent ueber heute wissen darf (nur Zahlen, Haken, Vorlagen, Experiment). */
+function statusJson() {
+  const d = db.days[today()] || emptyDay(today()), e = activeExp();
+  const st = { date: today(), at: Date.now(), ziel: db.settings.ziel, protein: proteinSum(d), day: dayJson(d), offen: openItems(d),
+    vorlagen: db.settings.vorlagen.map(t => ({ was: t.was, g: t.g })) };
+  delete st.day.notiz;
+  if (e) { const s = expStats(e, rowsAll(db.days, db.metrics, db.settings.ziel)); st.experiment = { name: e.name, tag: s.daysRun, tage: e.days, umgesetzt: s.done }; }
+  return JSON.stringify(st);
+}
+let pubT = 0;
+function publishSoon() { if (!NATIVE || !NATIVE.publishStatus) return; clearTimeout(pubT); pubT = setTimeout(() => { try { NATIVE.publishStatus(statusJson()); } catch (e) { /* ohne Freigabe weiter */ } }, 300); }
 function activeExp() { return db.exps.find(e => !e.closed && addDays(e.start, e.days - 1) >= today() && e.start <= today()) || null; }
 function expHomeCard() {
   const e = activeExp(); if (!e) return '';
@@ -661,7 +694,7 @@ VIEWS.settings = () => {
     s.vorlagen.map((t, i) => '<div class="item"><div class="grow">' + esc(t.was) + '</div><b>' + t.g + ' g</b><button class="ghost small" data-a="deltpl" data-v="' + i + '">✕</button></div>').join('') +
     '<div class="row" style="margin-top:8px"><input type="text" id="t-was" placeholder="Name" class="grow"><input type="number" id="t-g" placeholder="g" class="short" inputmode="decimal"><button data-a="addtpl">+</button></div></div>' +
     '<div class="card"><h2>Daten</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
-    '<div class="muted small">HealthLog v1.2 · Daten bleiben auf dem Gerät, bis du sie kopierst.</div>';
+    '<div class="muted small">HealthLog v1.3 · Daten bleiben auf dem Gerät, bis du sie kopierst.</div>';
 };
 
 function render(name) {
@@ -676,7 +709,10 @@ function route() { const h = (location.hash || '#home').slice(1); render(h); if 
 window.addEventListener('hashchange', route);
 // Bleibt die App ueber Nacht offen, springt "heute" beim Zurueckkommen mit.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && follow && cur !== today()) { cur = today(); route(); }
+  if (document.hidden) return;
+  const n = applyCommands();
+  if (follow && cur !== today()) { cur = today(); route(); } else if (n) route();
+  publishSoon();
 });
 
 // ---------------------------------------------------------------- Selbsttest
@@ -732,13 +768,20 @@ function hlTests() {
     const et = expText(e, es);
     t('Experiment: Bilanz-Text mit JSON', et.startsWith('EXPERIMENT-BILANZ Atmen') && JSON.parse(et.split('EXPERIMENT-JSON-START\n')[1].split('\nEXPERIMENT-JSON-ENDE')[0]).tage === 6); }
   t('Experiment: Vorschlag aus dem Chat', (parseExpProposal('so: {"healthos":"experiment","name":"Kein Kaffee nach 12","tage":21,"ziel":"Schlaf"}') || {}).days === 21 && parseExpProposal('{"name":"x"}') === null);
+  { const days = {};
+    const a = applyCmd(days, { cmd: 'protein', g: 40, date: '2026-12-03', zeit: '12:30' }), b = applyCmd(days, { cmd: 'flag', k: 'supps_ok', v: true, date: '2026-12-03' });
+    const c = applyCmd(days, { cmd: 'value', k: 'stress_n', v: 9, date: '2026-12-03' }), d2 = applyCmd(days, { cmd: 'flag', k: 'hack', v: true, date: '2026-12-03' });
+    const e2 = applyCmd(days, { cmd: 'train', v: 'Tag A', date: '2026-12-03' }), dd = days['2026-12-03'];
+    t('Sprachbefehle: anwenden und pruefen', a && b && !c && !d2 && e2 && proteinSum(dd) === 40 && dd.supps_ok === true && dd.stress_n === undefined && dd.training_typ === 'Tag A' && !('hack' in dd)); }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };
 }
 window.hlTests = hlTests;
 if (/[?&]debug=1/.test(location.search)) window.HL_TEST = hlTests();
+applyCommands();
 route();
+publishSoon();
 </script>
 </body>
 </html>

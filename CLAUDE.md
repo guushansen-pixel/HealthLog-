@@ -59,3 +59,5 @@ Senderklasse in sieben Apps). Karte „Tagesbericht für Claude“, Format
 installieren. Selbsttest 24/24; am Geraet ungetestet.
 
 v1.2 (code 3, 2026-12-03): „Was hilft?“ (`compare`/`compareAll` über `rowsAll`, `HABITS`/`OUTCOMES` mit lag), Experimente (`db.exps`, `expStats`, `expText`, `parseExpProposal`), Archiv der Lieferungen (`metricsFromText`, `archiveInbox`, `db.metrics`). Bewusst nur Zahlen ohne Empfehlung (Konvention oben gilt weiter). EXPERIMENT-BILANZ-Format gekoppelt an beide Skills. Selbsttest 34/34, im Browser mit Testdaten angesehen; am Geraet ungetestet (archiveInbox mit echten Lieferungen).
+
+v1.3 (code 4, 2026-12-03): Sprachassistent-Schnittstelle fuer Fundus 2.6 (`HealthOsInbox` .../cmd und .../status, `FileBridge.takeCommands`/`publishStatus`, Web `applyCmd`, `statusJson`). Befehle wirken erst, wenn HealthLog sichtbar wird; Fundus rechnet ausstehende Befehle selbst dazu. Selbsttest 35/35; am Geraet ungetestet.

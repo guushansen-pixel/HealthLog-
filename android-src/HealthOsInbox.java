@@ -6,10 +6,12 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Process;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.Map;
@@ -23,19 +25,62 @@ import java.util.Map;
  *
  * Annehmen nur von Apps mit derselben Signatur (Daniels Schluessel): fremde
  * Apps bekommen eine SecurityException. Je App und Tag gilt der neueste Text;
- * aufgehoben werden 14 Tage. Lesen nur innerhalb von HealthLog (list()).
+ * aufgehoben werden 14 Tage.
+ *
+ * Seit v1.3 (Sprachassistent in Fundus): .../cmd nimmt Befehle an (Wert "cmd",
+ * JSON wie {"cmd":"protein","g":40,"date":…}), die die Web-App beim naechsten
+ * Sichtbarwerden anwendet (takeCommands). query .../status liefert eine Zeile
+ * "json" = {status (von der Web-App per publishStatus), pending, inbox (7 Tage)}.
  */
 public class HealthOsInbox extends ContentProvider {
     static final String PREFS = "healthos_inbox";
     private static final int MAX_TEXT = 64 * 1024;
     private static final long KEEP_MS = 14L * 24 * 60 * 60 * 1000;
 
+    static final String CMD = "healthos_cmd";
+
     @Override public boolean onCreate() { return true; }
+
+    /** Nur HealthLog selbst und Apps mit Daniels Signatur. */
+    private static void check(Context c) {
+        int uid = Binder.getCallingUid();
+        if (uid != Process.myUid() && c.getPackageManager().checkSignatures(uid, Process.myUid()) != PackageManager.SIGNATURE_MATCH)
+            throw new SecurityException("Nur Daniels eigene Apps");
+    }
+
+    static synchronized void addCommand(Context c, String json) throws Exception {
+        SharedPreferences p = c.getSharedPreferences(CMD, Context.MODE_PRIVATE);
+        JSONArray a = new JSONArray(p.getString("q", "[]"));
+        JSONObject o = new JSONObject(json);
+        o.put("at", System.currentTimeMillis());
+        a.put(o);
+        while (a.length() > 200) a.remove(0);
+        p.edit().putString("q", a.toString()).apply();
+    }
+
+    /** Ausstehende Befehle holen und leeren (nur aus HealthLog selbst). */
+    static synchronized String takeCommands(Context c) {
+        SharedPreferences p = c.getSharedPreferences(CMD, Context.MODE_PRIVATE);
+        String q = p.getString("q", "[]");
+        p.edit().putString("q", "[]").apply();
+        return q;
+    }
+
+    static void publishStatus(Context c, String json) {
+        c.getSharedPreferences(CMD, Context.MODE_PRIVATE).edit().putString("status", json).apply();
+    }
 
     @Override
     public Uri insert(Uri uri, ContentValues v) {
         Context c = getContext();
         if (c == null || v == null) return null;
+        if (uri != null && "cmd".equals(uri.getLastPathSegment())) {
+            check(c);
+            String cmd = v.getAsString("cmd");
+            if (cmd == null || cmd.length() > 4000) return null;
+            try { addCommand(c, cmd); } catch (Exception ex) { return null; }
+            return uri;
+        }
         int uid = Binder.getCallingUid();
         if (uid != Process.myUid() && c.getPackageManager().checkSignatures(uid, Process.myUid()) != PackageManager.SIGNATURE_MATCH)
             throw new SecurityException("Nur Daniels eigene Apps");
@@ -72,8 +117,29 @@ public class HealthOsInbox extends ContentProvider {
         return out.toString();
     }
 
-    // Lesen von aussen gibt es nicht.
-    @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }
+    /** Nur .../status: Stand, ausstehende Befehle und die Lieferungen der letzten 7 Tage. */
+    @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) {
+        Context c = getContext();
+        if (c == null || u == null || !"status".equals(u.getLastPathSegment())) return null;
+        check(c);
+        try {
+            SharedPreferences sp = c.getSharedPreferences(CMD, Context.MODE_PRIVATE);
+            JSONObject out = new JSONObject();
+            out.put("status", new JSONObject(sp.getString("status", "{}")));
+            out.put("pending", new JSONArray(sp.getString("q", "[]")));
+            JSONObject inbox = new JSONObject();
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            for (int i = 0; i < 7; i++) {
+                String d = String.format(java.util.Locale.ROOT, "%04d-%02d-%02d", cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH) + 1, cal.get(java.util.Calendar.DAY_OF_MONTH));
+                inbox.put(d, new JSONObject(list(c, d)));
+                cal.add(java.util.Calendar.DAY_OF_MONTH, -1);
+            }
+            out.put("inbox", inbox);
+            MatrixCursor m = new MatrixCursor(new String[] { "json" });
+            m.addRow(new Object[] { out.toString() });
+            return m;
+        } catch (Exception e) { return null; }
+    }
     @Override public String getType(Uri uri) { return null; }
     @Override public int delete(Uri u, String s, String[] a) { return 0; }
     @Override public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }
