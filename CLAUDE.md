@@ -57,3 +57,5 @@ Apps mit derselben Signatur; `HealthOsBridge.java` ist das Original der
 Senderklasse in sieben Apps). Karte „Tagesbericht für Claude“, Format
 `HEALTHOS-TAG` (im Debrief-Skill beschrieben). HealthLog zuerst
 installieren. Selbsttest 24/24; am Geraet ungetestet.
+
+v1.2 (code 3, 2026-12-03): „Was hilft?“ (`compare`/`compareAll` über `rowsAll`, `HABITS`/`OUTCOMES` mit lag), Experimente (`db.exps`, `expStats`, `expText`, `parseExpProposal`), Archiv der Lieferungen (`metricsFromText`, `archiveInbox`, `db.metrics`). Bewusst nur Zahlen ohne Empfehlung (Konvention oben gilt weiter). EXPERIMENT-BILANZ-Format gekoppelt an beide Skills. Selbsttest 34/34, im Browser mit Testdaten angesehen; am Geraet ungetestet (archiveInbox mit echten Lieferungen).

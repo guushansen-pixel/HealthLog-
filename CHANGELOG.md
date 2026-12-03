@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2 (code 3) – 2026-12-03
+
+- **Was hilft?** (neue Seite, Knopf unten): vergleicht Tage mit und ohne eine Gewohnheit (Atmung, Alkohol, Training, Reha, Lichtblick, Stress-Übung, Kaffee spät …) bei Energie, Stress, Morgen-HRV und -Puls (Körper-Labor), Lichtblick-Stimmung und Ellbogen. Morgenwerte zählen zum Vortag. Mindestens 4 Tage je Seite; nur Zahlen, keine Empfehlung.
+- **Experimente:** starten (Name, 7–28 Tage, optional Vorschlag-Block aus dem Wochencheck einfügen), täglich „Experiment umgesetzt“ abhaken, Karte auf der Startseite, Bilanz gegen die gleich lange Zeit davor als Text `EXPERIMENT-BILANZ` + JSON für den Health-OS-Chat (Oura ergänzt Claude).
+- **Archiv:** Zahlen aus den Lieferungen der anderen Apps (JSON-Blöcke, Sorgenkompass aus dem Text) bleiben dauerhaft in `healthlog.metrics.v1` (der Briefkasten hält nur 14 Tage). Backup enthält Archiv und Experimente.
+- Skills: Debrief kennt EXPERIMENT-BILANZ, Wochencheck gibt den Startblock aus.
+
 ## 1.1 (code 2) – 2026-12-02
 
 - **Tagesbericht für Claude:** HealthLog ist die Sammelstelle. `HealthOsInbox.java` (ContentProvider `com.daniel.healthlog.inbox`, nur Apps mit derselben Signatur, 14 Tage) nimmt die Tagesexporte von Körper-Labor, Gym-Coach, Reha-Coach, Breathe Well, Sehkraft, Lichtblick und Sorgenkompass an. Neue Karte „Tagesbericht für Claude“: wer heute geliefert hat, ein Knopf kopiert alles als `HEALTHOS-TAG`-Text (`reportText`). Der Debrief-Skill verarbeitet jeden Block nach seinen bisherigen Regeln.

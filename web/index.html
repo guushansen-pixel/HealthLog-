@@ -196,6 +196,191 @@ function reportCard(d) {
     '<div class="muted small" style="margin-top:6px">Ein Text für den Health-OS-Chat statt vieler einzelner. Die anderen Apps liefern still, sobald du dort etwas speicherst.</div></div>';
 }
 
+// ---------------------------------------------------------------- Was hilft? (seit v1.2)
+// Die Lieferungen der anderen Apps liegen nur 14 Tage im Briefkasten. Ihre Zahlen
+// (aus den JSON-Bloecken, Sorgenkompass aus dem Text) wandern deshalb dauerhaft in
+// db.metrics[datum]. Daraus und aus den HealthLog-Tagen vergleicht die App Tage mit
+// und ohne eine Gewohnheit und wertet Experimente aus. Sie zeigt nur Zahlen; was
+// daraus folgt, bespricht Daniel im Health-OS-Chat (Wochencheck).
+const KM = { met: 'healthlog.metrics.v1', exp: 'healthlog.experiments.v1' };
+db.metrics = load(KM.met, {});
+db.exps = load(KM.exp, []);
+function saveMetrics() { store(KM.met, db.metrics); }
+function saveExps() { store(KM.exp, db.exps); }
+
+/** Bloecke "NAME …-JSON-START / -ENDE" aus einem Exporttext; head = erste Zeile davor. */
+function parseBlocks(text) {
+  const out = [], re = /([A-Z]+)-JSON-START\s*\n([\s\S]*?)\n\s*\1-JSON-ENDE/g;
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    let j = null; try { j = JSON.parse(m[2]); } catch (e) { /* kaputter Block */ }
+    const before = String(text).slice(0, m.index), hs = before.lastIndexOf('\n' + m[1] + ' ');
+    const head = (hs >= 0 ? before.slice(hs + 1) : before.startsWith(m[1] + ' ') ? before : '').split('\n')[0];
+    if (j) out.push({ kind: m[1], json: j, head });
+  }
+  return out;
+}
+/** Zahlen und Ja/Nein aus einem Exporttext: {datum: {feld: wert}}. Unbekannte Bloecke: alle flachen Zahlen. */
+function metricsFromText(text, fallbackDate) {
+  const res = {}, put = (date, k, v) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return; (res[date] = res[date] || {})[k] = v; };
+  const add = (date, k, v) => { const o = res[date] || {}; put(date, k, (+o[k] || 0) + v); };
+  for (const b of parseBlocks(text)) {
+    const j = b.json, date = j.datum || j.date || fallbackDate;
+    if (b.kind === 'GYMCOACH') {
+      if (j.type === 'cardio') { add(date, 'cardio_min', +j.durationMin || 0); put(date, 'cardio', true); }
+      else { const mm = b.head.match(/\|\s*(\d+)\s*min/); add(date, 'gym_n', 1); if (mm) add(date, 'gym_min', +mm[1]); put(date, 'kraft', true); }
+      continue;
+    }
+    if (b.kind === 'SEHKRAFT') { if (+j.minutes) add(date, 'sehkraft_min', +j.minutes); continue; }
+    for (const k in j) if (typeof j[k] === 'number' || typeof j[k] === 'boolean') put(date, k, j[k]);
+  }
+  // Sorgenkompass: kein JSON, nur der Tagesexport (ein Zeitraum "bis" ist ein Wochenexport)
+  const s = String(text || '').match(/^STRESS (\d{2})\.(\d{2})\.(\d{4})\s*$/m);
+  if (s) {
+    const date = s[3] + '-' + s[2] + '-' + s[1], pairs = [...String(text).matchAll(/Stress (\d+(?:[.,]\d)?)\s*→\s*(\d+(?:[.,]\d)?)/g)].map(m => [+m[1].replace(',', '.'), +m[2].replace(',', '.')]);
+    const n = String(text).match(/Übungen:\s*(\d+)/);
+    if (n) put(date, 'stress_uebungen', +n[1]);
+    if (pairs.length) {
+      put(date, 'stress_vor', Math.round(pairs.reduce((a, p) => a + p[0], 0) / pairs.length * 10) / 10);
+      put(date, 'stress_nach', Math.round(pairs.reduce((a, p) => a + p[1], 0) / pairs.length * 10) / 10);
+    }
+  }
+  return res;
+}
+/** Briefkasten der letzten 14 Tage ins Archiv uebernehmen (je App die neueste Lieferung gewinnt). */
+function archiveInbox() {
+  if (!NATIVE || !NATIVE.inbox) return 0;
+  let n = 0;
+  for (let i = 0; i < 14; i++) {
+    const date = addDays(today(), -i), ib = inboxFor(date);
+    for (const app in ib) {
+      const m = metricsFromText(ib[app].text, date);
+      for (const dt in m) { db.metrics[dt] = Object.assign(db.metrics[dt] || {}, m[dt]); n++; }
+    }
+  }
+  if (n) saveMetrics();
+  return n;
+}
+
+// Gewohnheiten (ja/nein je Tag) und Messgroessen. lag 1 = Wert am Morgen danach.
+const HABITS = [
+  ['atmung', 'Atemübung', r => r.atmung_ok], ['meditation_ok', 'Meditation', r => r.meditation_ok], ['reveri_ok', 'Reveri', r => r.reveri_ok],
+  ['lesen_ok', 'Abends gelesen (Vortag)', r => r.lesen_ok], ['alkohol', 'Alkohol', r => r.alkohol], ['abends_gearbeitet', 'Abends gearbeitet', r => r.abends_gearbeitet],
+  ['handy_draussen', 'Handy draußen', r => r.handy_draussen], ['supps_ok', 'Supps', r => r.supps_ok], ['flohsamen', 'Flohsamen', r => r.flohsamen],
+  ['kraft', 'Krafttraining', r => r.kraft], ['cardio', 'Cardio/4x4', r => r.cardio], ['padel', 'Padel', r => r.padel], ['trainingsfrei', 'Kein Training', r => r.trainingsfrei],
+  ['reha_ok', 'Ellbogen-Reha', r => r.reha_ok], ['lb_abend', 'Lichtblick abends', r => r.lb_abend], ['stress_uebung', 'Stress-Übung', r => r.stress_uebung],
+  ['protein_ok', 'Protein erreicht', r => r.protein_ok], ['koffein_spaet', 'Kaffee ab 14 Uhr', r => r.koffein_spaet], ['arbeit_spaet', 'Arbeitsende nach 19 Uhr', r => r.arbeit_spaet],
+  ['me_time', 'Me-Time ≥ 60 min', r => r.me_time], ['experiment_ok', 'Experiment umgesetzt', r => r.experiment_ok],
+];
+// [Feld, Name, besser: +1 hoeher / -1 niedriger, lag, Einheit]
+const OUTCOMES = [
+  ['energie_n', 'Energie (1–5)', 1, 0, ''], ['stress_n', 'Stress (1–5)', -1, 0, ''],
+  ['lab_rmssd', 'HRV morgens (Körper-Labor)', 1, 1, ' ms'], ['lab_puls', 'Ruhepuls morgens (Körper-Labor)', -1, 1, ''],
+  ['lb_stimmung_m', 'Stimmung morgens (Lichtblick)', 1, 1, ''], ['lb_energie_m', 'Energie morgens (Lichtblick)', 1, 1, ''],
+  ['lb_stimmung_a', 'Stimmung abends (Lichtblick)', 1, 0, ''], ['ellbogen_n', 'Ellbogen am Morgen (0–10)', -1, 1, ''],
+  ['lab_reaktion_ms', 'Reaktion morgens (Körper-Labor)', -1, 1, ' ms'],
+];
+/** Ein Tag als flache Zeile: HealthLog + Archiv + abgeleitete Ja/Nein. ziel = Protein-Untergrenze. */
+function dayRow(d, met, ziel) {
+  const r = Object.assign({}, met || {});
+  if (d) {
+    const j = dayJson(d);
+    for (const k in j) if (typeof j[k] === 'number' || typeof j[k] === 'boolean') r[k] = j[k];
+    const t = d.training_typ;
+    if (t) { r.kraft = r.kraft || t === 'Tag A' || t === 'Tag B'; r.cardio = r.cardio || t === '4x4'; r.padel = t === 'Padel'; r.trainingsfrei = t === 'Ruhetag'; }
+    if ((d.mahlzeiten || []).length) r.protein_ok = proteinSum(d) >= ziel;
+    if (isSet(d.koffein_zuletzt)) r.koffein_spaet = d.koffein_zuletzt >= '14:00';
+    if (isSet(d.arbeitsende)) r.arbeit_spaet = d.arbeitsende > '19:00';
+    if (isSet(d.me_time_min)) r.me_time = +d.me_time_min >= 60;
+    if (d.atmung_ok !== undefined && r.atmung_ok !== true) r.atmung_ok = d.atmung_ok;
+  }
+  if (r.stress_uebungen !== undefined) r.stress_uebung = r.stress_uebungen > 0;
+  if (r.lb_abend === undefined && r.lb_stimmung_a !== undefined) r.lb_abend = true;
+  return r;
+}
+function rowsAll(days, metrics, ziel) {
+  const dates = new Set(Object.keys(days || {}).concat(Object.keys(metrics || {}))), rows = {};
+  dates.forEach(dt => { rows[dt] = dayRow(days[dt], metrics[dt], ziel); });
+  return rows;
+}
+const mean = a => a.reduce((s, x) => s + x, 0) / a.length;
+function sd(a) { if (a.length < 2) return 0; const m = mean(a); return Math.sqrt(a.reduce((s, x) => s + (x - m) * (x - m), 0) / (a.length - 1)); }
+/** Tage mit und ohne Gewohnheit h, Messgroesse o (mit Versatz). Mindestens min Tage je Gruppe. */
+function compare(rows, h, o, min = 4) {
+  const yes = [], no = [];
+  for (const dt in rows) {
+    const v = h[2](rows[dt]); if (v !== true && v !== false) continue;
+    const later = rows[o[3] ? addDays(dt, o[3]) : dt], y = later && later[o[0]];
+    if (typeof y !== 'number') continue;
+    (v ? yes : no).push(y);
+  }
+  if (yes.length < min || no.length < min) return null;
+  const diff = mean(yes) - mean(no), s = Math.sqrt((sd(yes) ** 2 + sd(no) ** 2) / 2) || 1;
+  return { h: h[0], label: h[1], with: mean(yes), without: mean(no), nWith: yes.length, nWithout: no.length, diff, d: diff / s, better: Math.sign(diff) === o[2] };
+}
+function compareAll(rows, o, min = 4) {
+  return HABITS.map(h => compare(rows, h, o, min)).filter(Boolean).sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+}
+/** Experiment: Zeitraum davor (gleich lang) gegen den Experiment-Zeitraum, dazu umgesetzte Tage. */
+function expStats(e, rows) {
+  const per = (from, n) => Array.from({ length: n }, (_, i) => addDays(from, i));
+  const run = per(e.start, e.days).filter(dt => dt <= today()), base = per(addDays(e.start, -e.days), e.days);
+  const done = run.filter(dt => rows[dt] && rows[dt].experiment_ok === true).length;
+  const marked = run.filter(dt => rows[dt] && rows[dt].experiment_ok !== undefined).length;
+  const vals = (dates, o) => dates.map(dt => rows[o[3] ? addDays(dt, o[3]) : dt]).map(r => r && r[o[0]]).filter(v => typeof v === 'number');
+  const outs = OUTCOMES.map(o => {
+    const a = vals(base, o), b = vals(run, o);
+    return { k: o[0], label: o[1], unit: o[4], good: o[2], before: a.length ? mean(a) : null, during: b.length ? mean(b) : null, nBefore: a.length, nDuring: b.length };
+  }).filter(x => x.nDuring > 0 || x.nBefore > 0);
+  return { daysRun: run.length, done, marked, end: addDays(e.start, e.days - 1), finished: addDays(e.start, e.days - 1) < today(), outs };
+}
+const f1 = v => v == null ? '–' : (Math.round(v * 10) / 10).toString();
+function expText(e, st) {
+  const L = ['EXPERIMENT-BILANZ ' + e.name, 'Zeitraum: ' + e.start + ' bis ' + st.end + ' (' + e.days + ' Tage' + (st.finished ? '' : ', läuft noch, Tag ' + st.daysRun) + ')',
+    'Umgesetzt: ' + st.done + ' von ' + st.daysRun + ' Tagen' + (st.marked < st.daysRun ? ' (' + (st.daysRun - st.marked) + ' Tage ohne Angabe)' : ''),
+    'Vergleich mit den ' + e.days + ' Tagen davor (Mittelwert, Tage mit Wert):'];
+  st.outs.forEach(x => L.push('- ' + x.label + ': vorher ' + f1(x.before) + ' (' + x.nBefore + ') → währenddessen ' + f1(x.during) + ' (' + x.nDuring + ')'));
+  if (e.ziel) L.push('Ziel laut Plan: ' + e.ziel);
+  const j = { name: e.name, start: e.start, ende: st.end, tage: e.days, umgesetzt: st.done, tage_bisher: st.daysRun, werte: {} };
+  st.outs.forEach(x => { j.werte[x.k] = { vorher: x.before == null ? null : +f1(x.before), waehrend: x.during == null ? null : +f1(x.during), n_vorher: x.nBefore, n_waehrend: x.nDuring }; });
+  return L.join('\n') + '\nOura-Werte (Schlaf, HRV nachts) bitte im Chat ergänzen.\n\nEXPERIMENT-JSON-START\n' + JSON.stringify(j) + '\nEXPERIMENT-JSON-ENDE';
+}
+/** Vorschlag aus dem Wochencheck: {"healthos":"experiment","name":"…","tage":14,"ziel":"…"}. */
+function parseExpProposal(text) {
+  const m = String(text || '').match(/\{[^{}]*"healthos"\s*:\s*"experiment"[^{}]*\}/);
+  if (!m) return null;
+  try { const j = JSON.parse(m[0]); if (!j.name) return null; return { name: String(j.name).slice(0, 80), days: [7, 14, 21, 28].indexOf(+j.tage) >= 0 ? +j.tage : 14, ziel: j.ziel ? String(j.ziel).slice(0, 160) : '' }; } catch (e) { return null; }
+}
+function activeExp() { return db.exps.find(e => !e.closed && addDays(e.start, e.days - 1) >= today() && e.start <= today()) || null; }
+function expHomeCard() {
+  const e = activeExp(); if (!e) return '';
+  const st = expStats(e, rowsAll(db.days, db.metrics, db.settings.ziel));
+  return '<div class="card"><h2>Experiment · Tag ' + st.daysRun + ' von ' + e.days + '</h2><div><b>' + esc(e.name) + '</b></div>' +
+    '<div class="muted small">Umgesetzt an ' + st.done + ' von ' + st.daysRun + ' Tagen. Abhaken oben mit „Experiment umgesetzt“.</div>' +
+    '<button class="block ghost small" data-a="go" data-v="insights">Zwischenstand ansehen</button></div>';
+}
+function expDialog(pre) {
+  const p = pre || { name: '', days: 14, ziel: '' };
+  openModal('<h3>Neues Experiment</h3><div class="muted small">Eine Sache eine Zeit lang bewusst tun. HealthLog vergleicht danach mit den Tagen davor.</div>' +
+    '<label class="f">Was probierst du?</label><input type="text" id="x-name" placeholder="z. B. Atmen vor dem Schlafen" value="' + esc(p.name) + '">' +
+    '<label class="f">Wie lange?</label><div class="chips" id="x-days">' + [7, 14, 21, 28].map(n => '<button class="chip num' + (n === p.days ? ' on' : '') + '" data-d="' + n + '">' + n + ' Tage</button>').join('') + '</div>' +
+    '<label class="f">Worauf achtest du? (optional)</label><input type="text" id="x-ziel" placeholder="z. B. Energie morgens, HRV" value="' + esc(p.ziel) + '">' +
+    '<label class="f">oder Vorschlag aus dem Wochencheck einfügen</label><textarea class="mono" id="x-paste" placeholder=\'{"healthos":"experiment", …}\'></textarea>' +
+    '<div id="x-msg" class="small bad"></div><div class="btns"><button class="ghost" id="x-x">Abbrechen</button><button class="primary" id="x-ok">Ab heute starten</button></div>', m => {
+    let days = p.days;
+    m.querySelector('#x-days').onclick = ev => { const b = ev.target.closest('[data-d]'); if (!b) return; days = +b.dataset.d; m.querySelectorAll('#x-days .chip').forEach(x => x.classList.toggle('on', x === b)); };
+    m.querySelector('#x-paste').oninput = ev => { const pr = parseExpProposal(ev.target.value); if (pr) { closeModal(); expDialog(pr); } };
+    m.querySelector('#x-x').onclick = closeModal;
+    m.querySelector('#x-ok').onclick = () => {
+      const name = m.querySelector('#x-name').value.trim();
+      if (!name) { m.querySelector('#x-msg').textContent = 'Bitte kurz beschreiben, was du probierst.'; return; }
+      const a = activeExp(); if (a) a.closed = today();
+      db.exps.unshift({ id: Date.now(), name, days, ziel: m.querySelector('#x-ziel').value.trim(), start: today() });
+      saveExps(); closeModal(); render('insights');
+    };
+  });
+}
+
 // ---------------------------------------------------------------- Zustand
 let cur = today(), follow = true;       // follow: "heute" laeuft ueber Mitternacht mit
 function getDay() { return db.days[cur] || emptyDay(cur); }
@@ -260,6 +445,13 @@ const ACT = {
     db.settings.vorlagen.push({ was, g }); store(K.set, db.settings); render('settings');
   },
   exp() { exportDialog(); }, imp() { importDialog(); },
+  out(v) { insOut = v; render('insights'); },
+  expnew() { expDialog(); },
+  expend(v) { const e = db.exps.find(x => String(x.id) === v); if (e) { e.closed = today(); e.days = Math.max(1, Math.round((new Date(today() + 'T12:00') - new Date(e.start + 'T12:00')) / 864e5) + 1); saveExps(); } render('insights'); },
+  expcopy(v, el) {
+    const e = db.exps.find(x => String(x.id) === v); if (!e) return;
+    copyText(expText(e, expStats(e, rowsAll(db.days, db.metrics, db.settings.ziel))), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; });
+  },
 };
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (!el || !ACT[el.dataset.a]) return;
@@ -306,11 +498,14 @@ function mealDialog(i) {
 }
 
 // ---------------------------------------------------------------- Backup
-function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days }); }
+function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps }); }
 function importText(text) {
   let d; try { d = JSON.parse(text); } catch (e) { return 'Kein gültiger Export (kein JSON).'; }
   if (!d || d.app !== 'healthlog' || !d.days || typeof d.days !== 'object' || Array.isArray(d.days)) return 'Das ist kein HealthLog-Export.';
-  db.settings = Object.assign({}, DEFAULT_SETTINGS, d.settings || {}); db.days = d.days; migrate(); saveAll(); return null;
+  db.settings = Object.assign({}, DEFAULT_SETTINGS, d.settings || {}); db.days = d.days; migrate(); saveAll();
+  if (d.metrics && typeof d.metrics === 'object') { db.metrics = d.metrics; saveMetrics(); }
+  if (Array.isArray(d.experiments)) { db.exps = d.experiments; saveExps(); }
+  return null;
 }
 function exportDialog() {
   const data = exportData(), name = 'healthlog-backup-' + today() + '.json';
@@ -368,6 +563,7 @@ VIEWS.home = () => {
     meals.map((m, i) => ({ m, i })).sort((a, b) => a.m.zeit < b.m.zeit ? -1 : 1).map(x =>
       '<div class="item" data-a="meal" data-v="' + x.i + '"><span class="muted">' + esc(x.m.zeit) + '</span><div class="grow">' + esc(x.m.was) + '</div><b>' + (+x.m.protein_g) + ' g</b></div>').join('') + '</div>';
 
+  if (cur === today()) h += expHomeCard();
   h += '<div class="card"><h2>Heute geklappt? (tippen: ja → nein → offen)</h2><div class="chips">' +
     FLAGS.map(f => chip((d[f[0]] === true ? '✓ ' : d[f[0]] === false ? '✗ ' : '') + f[1], d[f[0]] === true ? 'on' : d[f[0]] === false ? 'no' : '', 'flag', f[0])).join('') + '</div>' +
     (FLAGS.some(f => f[2] && d[f[0]] === undefined) ? '<button class="block ghost small" data-a="allno">Alle offenen auf „nein“</button>' : '') + '</div>';
@@ -395,7 +591,57 @@ VIEWS.home = () => {
     '<button class="block' + (NATIVE && NATIVE.inbox ? '' : ' primary') + '" data-a="copy">' + (NATIVE && NATIVE.inbox ? 'Nur HealthLog kopieren' : 'Für Health-OS kopieren') + '</button>' +
     '<div class="muted small" style="margin-top:6px">Danach in der Claude-App den Health-OS-Chat öffnen und einfügen. Geht auch mehrmals am Tag.</div>' +
     '<button class="block" data-a="share">Teilen …</button></div>' + reportCard(d);
-  h += '<div class="nav"><button data-a="go" data-v="history">Verlauf</button><button data-a="go" data-v="settings">Einstellungen</button></div>';
+  h += '<div class="nav"><button data-a="go" data-v="history">Verlauf</button><button data-a="go" data-v="insights">Was hilft?</button><button data-a="go" data-v="settings">Einstellungen</button></div>';
+  view.innerHTML = h;
+};
+let insOut = null;
+VIEWS.insights = () => {
+  archiveInbox();
+  const rows = rowsAll(db.days, db.metrics, db.settings.ziel), dates = Object.keys(rows).sort();
+  let h = '';
+  // Experimente
+  const a = activeExp();
+  h += '<div class="card"><h2>Experimente</h2>';
+  const expBlock = (e, open) => {
+    const st = expStats(e, rows);
+    let x = '<div class="item" style="display:block"><div><b>' + esc(e.name) + '</b> <span class="muted small">' + dLabel(e.start) + ' – ' + dLabel(st.end) + (open ? ' · Tag ' + st.daysRun + '/' + e.days : e.closed && e.closed < st.end ? ' · vorzeitig beendet' : '') + '</span></div>' +
+      (e.ziel ? '<div class="muted small">Achten auf: ' + esc(e.ziel) + '</div>' : '') +
+      '<div class="small">Umgesetzt: ' + st.done + ' von ' + st.daysRun + ' Tagen</div>';
+    if (st.outs.length) x += '<div class="small" style="margin-top:6px">' + st.outs.map(o => {
+      const dv = o.before != null && o.during != null ? o.during - o.before : null, cls = dv == null || Math.abs(dv) < 0.05 ? 'muted' : Math.sign(dv) === o.good ? 'good' : 'bad';
+      return '<div class="row"><span class="grow">' + esc(o.label) + '</span><span class="' + cls + '">' + f1(o.before) + ' → ' + f1(o.during) + esc(o.unit) + '</span></div>';
+    }).join('') + '<div class="muted small" style="margin-top:4px">vorher = die ' + e.days + ' Tage davor · Zahlen ohne Oura</div></div>';
+    else x += '<div class="muted small">Noch keine Messwerte im Zeitraum.</div>';
+    x += '<div class="row" style="margin-top:8px"><button class="grow" data-a="expcopy" data-v="' + e.id + '">Bilanz für Claude kopieren</button>' + (open ? '<button class="ghost" data-a="expend" data-v="' + e.id + '">Beenden</button>' : '') + '</div></div>';
+    return x;
+  };
+  if (a) h += expBlock(a, true);
+  else h += '<div class="muted small">Gerade läuft keins. Ein Experiment ist eine Sache, die du 1–4 Wochen bewusst tust – z. B. ein Vorschlag aus dem Wochencheck.</div>';
+  h += '<button class="block' + (a ? ' ghost' : ' primary') + '" data-a="expnew">' + (a ? 'Anderes Experiment starten' : 'Experiment starten') + '</button>';
+  const past = db.exps.filter(e => e !== a).slice(0, 4);
+  if (past.length) h += '<details><summary>Frühere (' + past.length + ')</summary>' + past.map(e => expBlock(e, false)).join('') + '</details>';
+  h += '</div>';
+  // Zusammenhaenge
+  const avail = OUTCOMES.filter(o => dates.some(dt => typeof rows[dt][o[0]] === 'number'));
+  h += '<div class="card"><h2>Was hängt zusammen?</h2>';
+  if (!avail.length) h += '<div class="muted small">Noch keine Messwerte. Trag Energie oder Stress ein, oder miss morgens im Körper-Labor – nach ein paar Wochen steht hier, welche Tage sich unterscheiden.</div>';
+  else {
+    if (!insOut || !avail.some(o => o[0] === insOut)) insOut = avail[0][0];
+    const o = OUTCOMES.find(x => x[0] === insOut);
+    h += '<div class="chips">' + avail.map(x => '<button class="chip' + (x[0] === insOut ? ' on' : '') + '" data-a="out" data-v="' + x[0] + '">' + esc(x[1]) + '</button>').join('') + '</div>';
+    const res = compareAll(rows, o);
+    const nVal = dates.filter(dt => typeof rows[dt][o[0]] === 'number').length;
+    h += '<div class="muted small" style="margin:8px 0">' + nVal + ' Tage mit Wert' + (o[3] ? ' · verglichen wird der Morgen danach' : ' · am selben Tag') + '. Mindestens 4 Tage je Seite.</div>';
+    if (!res.length) h += '<div class="muted small">Noch zu wenige Tage, um zu vergleichen.</div>';
+    else h += res.slice(0, 10).map(r => {
+      const strong = Math.abs(r.d) >= 0.3, cls = !strong ? 'muted' : r.better ? 'good' : 'bad';
+      return '<div class="item"><div class="grow">' + esc(r.label) + '<div class="muted small">mit ' + f1(r.with) + esc(o[4]) + ' (' + r.nWith + ') · ohne ' + f1(r.without) + esc(o[4]) + ' (' + r.nWithout + ')</div></div>' +
+        '<b class="' + cls + '">' + (strong ? (r.diff > 0 ? '▲ ' : '▼ ') + f1(Math.abs(r.diff)) : 'kaum') + '</b></div>';
+    }).join('');
+    h += '<div class="muted small" style="margin-top:8px">Nur Vergleich, kein Beweis: An Tagen mit Training kann auch einfach mehr Zeit gewesen sein. Was davon ein Experiment wert ist, klärt der Wochencheck.</div>';
+  }
+  h += '</div>';
+  h += '<div class="muted small">Daten: ' + dates.length + ' Tage' + (dates.length ? ' seit ' + dLabel(dates[0]) : '') + '. Werte der anderen Apps hebt HealthLog ab jetzt dauerhaft auf (der Briefkasten selbst hält 14 Tage).</div>';
   view.innerHTML = h;
 };
 VIEWS.history = () => {
@@ -415,13 +661,13 @@ VIEWS.settings = () => {
     s.vorlagen.map((t, i) => '<div class="item"><div class="grow">' + esc(t.was) + '</div><b>' + t.g + ' g</b><button class="ghost small" data-a="deltpl" data-v="' + i + '">✕</button></div>').join('') +
     '<div class="row" style="margin-top:8px"><input type="text" id="t-was" placeholder="Name" class="grow"><input type="number" id="t-g" placeholder="g" class="short" inputmode="decimal"><button data-a="addtpl">+</button></div></div>' +
     '<div class="card"><h2>Daten</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
-    '<div class="muted small">HealthLog v1.0 · Daten bleiben auf dem Gerät, bis du sie kopierst.</div>';
+    '<div class="muted small">HealthLog v1.2 · Daten bleiben auf dem Gerät, bis du sie kopierst.</div>';
 };
 
 function render(name) {
   if (!VIEWS[name]) name = 'home';
   const home = name === 'home';
-  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : 'Einstellungen';
+  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : 'Einstellungen';
   $('hl').textContent = '‹'; $('hl').onclick = home ? ACT.prev : () => history.back();
   $('hr').textContent = home && cur < today() ? '›' : ''; $('hr').onclick = home ? ACT.next : null;
   VIEWS[name]();
@@ -467,6 +713,25 @@ function hlTests() {
   t('Haken-Zyklus offen -> ja -> nein -> offen', cycle(undefined) === true && cycle(true) === false && cycle(false) === undefined);
   t('addDays ueber Monatsgrenze', addDays('2026-11-01', -1) === '2026-10-31' && addDays('2026-12-31', 1) === '2027-01-01');
   t('Wochentag', WD[wd('2026-11-14')] === 'Sa');
+  { const txt = 'KOERPERLABOR 2026-11-14\nPuls 58\nKOERPERLABOR-JSON-START\n{"datum":"2026-11-14","lab_puls":58.4,"lab_rmssd":42,"lab_zeit":"06:40"}\nKOERPERLABOR-JSON-ENDE';
+    const m = metricsFromText(txt, '2026-11-15');
+    t('Archiv: Zahlen aus JSON, Text bleibt draussen', m['2026-11-14'] && m['2026-11-14'].lab_rmssd === 42 && !('lab_zeit' in m['2026-11-14']) && !m['2026-11-15'], JSON.stringify(m));
+    const g = metricsFromText('GYMCOACH 2026-12-02 | Tag A | 62 min | Deload: nein\nx\nGYMCOACH-JSON-START\n{"date":"2026-12-02","name":"Tag A","items":[]}\nGYMCOACH-JSON-ENDE\n\nGYMCOACH 2026-12-02 | 4x4 | Cardio\nGYMCOACH-JSON-START\n{"date":"2026-12-02","type":"cardio","durationMin":38}\nGYMCOACH-JSON-ENDE', '2026-12-02')['2026-12-02'];
+    t('Archiv: Gym-Coach Kraft + Cardio', g && g.gym_min === 62 && g.gym_n === 1 && g.kraft === true && g.cardio_min === 38 && g.cardio === true, JSON.stringify(g));
+    const st = metricsFromText('STRESS 02.12.2026\nÜbungen: 2\n- Sorgen-Formel: Stress 7 → 4, geschätzt 30 %\n- Kontrollkreis: Stress 5 → 4', '2026-12-02')['2026-12-02'];
+    t('Archiv: Sorgenkompass aus dem Text', st && st.stress_uebungen === 2 && st.stress_vor === 6 && st.stress_nach === 4, JSON.stringify(st));
+    t('Archiv: Wochenexport zaehlt nicht', Object.keys(metricsFromText('STRESS 01.12.2026 bis 07.12.2026\nÜbungen: 5', 'x')).length === 0); }
+  { const days = {}, met = {};
+    for (let i = 0; i < 12; i++) { const dt = addDays('2026-10-01', i); days[dt] = Object.assign(emptyDay(dt), { atmung_ok: i % 2 === 0, energie_n: i % 2 === 0 ? 4 : 3 }); met[addDays(dt, 1)] = { lab_rmssd: i % 2 === 0 ? 50 : 40 }; }
+    const rows = rowsAll(days, met, 135), cE = compare(rows, HABITS[0], OUTCOMES[0]), cH = compare(rows, HABITS[0], OUTCOMES[2]);
+    t('Vergleich: selber Tag', cE && cE.with === 4 && cE.without === 3 && cE.nWith === 6 && cE.better, JSON.stringify(cE));
+    t('Vergleich: Morgen danach', cH && cH.with === 50 && cH.without === 40 && cH.better);
+    t('Vergleich: zu wenig Tage = nichts', compare(rows, HABITS[0], OUTCOMES[0], 7) === null);
+    const e = { id: 1, name: 'Atmen', start: '2026-10-07', days: 6 }, es = expStats(e, rows);
+    t('Experiment: Zeitraeume und umgesetzt', es.daysRun === 6 && es.outs.some(o => o.k === 'energie_n' && o.nBefore === 6 && o.nDuring === 6), JSON.stringify(es).slice(0, 200));
+    const et = expText(e, es);
+    t('Experiment: Bilanz-Text mit JSON', et.startsWith('EXPERIMENT-BILANZ Atmen') && JSON.parse(et.split('EXPERIMENT-JSON-START\n')[1].split('\nEXPERIMENT-JSON-ENDE')[0]).tage === 6); }
+  t('Experiment: Vorschlag aus dem Chat', (parseExpProposal('so: {"healthos":"experiment","name":"Kein Kaffee nach 12","tage":21,"ziel":"Schlaf"}') || {}).days === 21 && parseExpProposal('{"name":"x"}') === null);
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };
