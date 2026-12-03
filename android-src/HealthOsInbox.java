@@ -9,11 +9,15 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Binder;
+import android.os.ParcelFileDescriptor;
 import android.os.Process;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -31,6 +35,11 @@ import java.util.Map;
  * JSON wie {"cmd":"protein","g":40,"date":…}), die die Web-App beim naechsten
  * Sichtbarwerden anwendet (takeCommands). query .../status liefert eine Zeile
  * "json" = {status (von der Web-App per publishStatus), pending, inbox (7 Tage)}.
+ *
+ * Seit v1.5 (gemeinsame Sicherung, BackupHub.java): .../backup/<paket>
+ * openFile "w" schreibt, "r" liest die Sicherung; insert .../done uebernimmt
+ * sie, insert .../restored loescht die Vormerkung, query .../pending hat eine
+ * Zeile, wenn die App sie einspielen soll. Jede App nur ihre eigene.
  */
 public class HealthOsInbox extends ContentProvider {
     static final String PREFS = "healthos_inbox";
@@ -46,6 +55,30 @@ public class HealthOsInbox extends ContentProvider {
         int uid = Binder.getCallingUid();
         if (uid != Process.myUid() && c.getPackageManager().checkSignatures(uid, Process.myUid()) != PackageManager.SIGNATURE_MATCH)
             throw new SecurityException("Nur Daniels eigene Apps");
+    }
+
+    /** Pfad backup/<paket>[/aktion] einer App, die nur sich selbst meinen darf; sonst null. */
+    private static String backupPkg(Context c, Uri uri, int size) {
+        List<String> s = uri == null ? null : uri.getPathSegments();
+        if (s == null || s.size() != size || !"backup".equals(s.get(0)) || !BackupHub.validPkg(s.get(1))) return null;
+        check(c);
+        String[] pk = c.getPackageManager().getPackagesForUid(Binder.getCallingUid());
+        if (pk != null) for (String p : pk) if (p.equals(s.get(1))) return p;
+        throw new SecurityException("Nur die eigene Sicherung");
+    }
+
+    @Override
+    public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+        Context c = getContext();
+        String pkg = c == null ? null : backupPkg(c, uri, 2);
+        if (pkg == null) throw new FileNotFoundException("unbekannt");
+        if (mode == null || mode.startsWith("r")) {
+            File f = BackupHub.file(c, pkg);
+            if (!f.isFile()) throw new FileNotFoundException("keine Sicherung");
+            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        }
+        File t = BackupHub.tmp(c, pkg);
+        return ParcelFileDescriptor.open(t, ParcelFileDescriptor.MODE_WRITE_ONLY | ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_TRUNCATE);
     }
 
     static synchronized void addCommand(Context c, String json) throws Exception {
@@ -74,6 +107,13 @@ public class HealthOsInbox extends ContentProvider {
     public Uri insert(Uri uri, ContentValues v) {
         Context c = getContext();
         if (c == null || v == null) return null;
+        String bk = backupPkg(c, uri, 3);
+        if (bk != null) {
+            String act = uri.getLastPathSegment();
+            if ("done".equals(act)) return BackupHub.commit(c, bk, System.currentTimeMillis()) ? uri : null;
+            if ("restored".equals(act)) { BackupHub.setPending(c, bk, false); return uri; }
+            return null;
+        }
         if (uri != null && "cmd".equals(uri.getLastPathSegment())) {
             check(c);
             String cmd = v.getAsString("cmd");
@@ -120,6 +160,12 @@ public class HealthOsInbox extends ContentProvider {
     /** Nur .../status: Stand, ausstehende Befehle und die Lieferungen der letzten 7 Tage. */
     @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) {
         Context c = getContext();
+        String bk = c == null ? null : backupPkg(c, u, 3);
+        if (bk != null && "pending".equals(u.getLastPathSegment())) {
+            MatrixCursor m = new MatrixCursor(new String[] { "pending" });
+            if (BackupHub.pending(c, bk)) m.addRow(new Object[] { 1 });
+            return m;
+        }
         if (c == null || u == null || !"status".equals(u.getLastPathSegment())) return null;
         check(c);
         try {

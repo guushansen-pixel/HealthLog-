@@ -85,6 +85,119 @@ public class FileBridge {
         return true;
     }
 
+    // ---- Gemeinsame Sicherung aller Apps (seit v1.5, BackupHub.java) -------
+    static final int REQ_BK_SAVE = 4823;
+    static final int REQ_BK_OPEN = 4824;
+    static final int REQ_BK_TREE = 4825;
+
+    @android.webkit.JavascriptInterface
+    public String backupList() { return BackupHub.list(activity); }
+
+    @android.webkit.JavascriptInterface
+    public String backupFolderInfo() { return BackupHub.folderInfo(activity); }
+
+    /**
+     * App zum Wiederherstellen vormerken und oeffnen: sie spielt die Sicherung
+     * beim Start selbst ein. Laeuft sie noch im Hintergrund, wird sie vorher
+     * beendet. HealthLog selbst beendet sich und spielt beim naechsten Oeffnen ein.
+     */
+    @android.webkit.JavascriptInterface
+    public boolean backupRestore(String pkg) {
+        if (!BackupHub.validPkg(pkg) || !BackupHub.file(activity, pkg).isFile()) return false;
+        BackupHub.setPending(activity, pkg, true);
+        if (pkg.equals(activity.getPackageName())) {
+            activity.runOnUiThread(() -> {
+                Toast.makeText(activity, "HealthLog beendet sich - bitte neu oeffnen", Toast.LENGTH_LONG).show();
+                activity.finishAndRemoveTask();
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 900);
+            });
+            return true;
+        }
+        try {
+            ((android.app.ActivityManager) activity.getSystemService(android.content.Context.ACTIVITY_SERVICE)).killBackgroundProcesses(pkg);
+        } catch (Exception e) { /* laeuft nicht oder keine Erlaubnis: die App fragt dann nach einem Neustart */ }
+        return launchApp(pkg);
+    }
+
+    @android.webkit.JavascriptInterface
+    public void backupCancel(String pkg) { if (BackupHub.validPkg(pkg)) BackupHub.setPending(activity, pkg, false); }
+
+    @android.webkit.JavascriptInterface
+    public void backupExport() {
+        activity.runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/zip");
+            i.putExtra(Intent.EXTRA_TITLE, BackupHub.fileName());
+            start(i, REQ_BK_SAVE, "hlBackupDone", "'save',false,0");
+        });
+    }
+
+    @android.webkit.JavascriptInterface
+    public void backupImport() {
+        activity.runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            start(i, REQ_BK_OPEN, "hlBackupDone", "'open',false,0");
+        });
+    }
+
+    @android.webkit.JavascriptInterface
+    public void backupFolder() {
+        activity.runOnUiThread(() -> start(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_BK_TREE, null, null));
+    }
+
+    /** Taegliche Sicherung in den Ordner, wenn faellig (force: jetzt). Meldung per hlBackupDone('auto', ok, n). */
+    @android.webkit.JavascriptInterface
+    public void backupAuto(final boolean force) {
+        new Thread(() -> {
+            int n = BackupHub.autoIfDue(activity, force);
+            if (n != -1) js("hlBackupDone", "'auto'," + (n >= 0) + "," + Math.max(0, n));
+        }, "BackupAuto").start();
+    }
+
+    private boolean onBackupResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != REQ_BK_SAVE && requestCode != REQ_BK_OPEN && requestCode != REQ_BK_TREE) return false;
+        final Uri uri = (resultCode == Activity.RESULT_OK && data != null) ? data.getData() : null;
+        if (uri == null) return true;
+        if (requestCode == REQ_BK_TREE) {
+            try {
+                activity.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                BackupHub.setFolder(activity, uri);
+                backupAuto(true);
+            } catch (Exception e) {
+                Toast.makeText(activity, "Ordner laesst sich nicht dauerhaft nutzen", Toast.LENGTH_LONG).show();
+            }
+            js("hlBackupDone", "'folder',true,0");
+            return true;
+        }
+        final boolean save = requestCode == REQ_BK_SAVE;
+        new Thread(() -> {
+            int n = 0;
+            boolean ok = false;
+            String err = "";
+            try {
+                if (save) {
+                    try (OutputStream os = activity.getContentResolver().openOutputStream(uri, "wt")) {
+                        if (os == null) throw new java.io.IOException("kein Stream");
+                        n = BackupHub.writeAll(activity, os);
+                    }
+                } else {
+                    try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+                        if (in == null) throw new java.io.IOException("kein Stream");
+                        n = BackupHub.readAll(activity, in);
+                    }
+                }
+                ok = true;
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "" : e.getMessage();
+            }
+            js("hlBackupDone", (save ? "'save'" : "'open'") + "," + ok + "," + n + "," + org.json.JSONObject.quote(err));
+        }, "BackupFile").start();
+        return true;
+    }
+
     FileBridge(Activity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;
@@ -167,6 +280,7 @@ public class FileBridge {
 
     /** Aus MainActivity.onActivityResult. true, wenn das Ergebnis uns gehoert. */
     boolean onResult(int requestCode, int resultCode, Intent data) {
+        if (onBackupResult(requestCode, resultCode, data)) return true;
         if (requestCode != REQ_SAVE && requestCode != REQ_OPEN) return false;
         Uri uri = (resultCode == Activity.RESULT_OK && data != null) ? data.getData() : null;
 

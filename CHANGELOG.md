@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5 (code 6) – 2026-12-03
+
+- **Sicherung aller Apps** (Upgrade 5): Einstellungen → „Sicherung aller Apps“. Jede App mit dem neuen apk-builder-Template schickt einmal am Tag beim Öffnen still ihren Datenstand hierher (`AppBackup.java` im Template → Provider `.../backup/<paket>`, nur Daniels Signatur, jede App nur ihre eigene). Übersicht mit Stand und Größe je App.
+- **Einspielen**: merkt die App vor, beendet sie im Hintergrund (KILL_BACKGROUND_PROCESSES) und öffnet sie; sie spielt die Sicherung beim Start vor dem WebView ein. Der alte Stand bleibt als `app_webview.vor-wiederherstellung` liegen.
+- **Als Datei**: alles in `apps-sicherung-JJJJ-MM-TT.zip` (je App eine ZIP plus `sicherung.json`), Datei wieder einlesen (neues Handy). **Täglich automatisch** in einen gewählten Ordner, die drei neuesten bleiben.
+- `android-src/BackupHub.java`, Brücke `backupList`/`backupRestore`/`backupCancel`/`backupExport`/`backupImport`/`backupFolder`/`backupAuto`, Web `VIEWS.backup`, Test mit `window.HL_FAKE_BK`.
+
 ## 1.4 (code 5) – 2026-12-03
 
 - **Routinen** (Upgrade 4): Karte „Routinen“ auf der Startseite mit Morgen- und Abendroutine. HealthLog öffnet die Apps der Reihe nach (im eigenen Task, „Zurück“ auf der Startseite der App führt hierher zurück). Hat die App seit dem Start der Routine an den Tagesbericht geliefert, ist der Schritt erledigt und die nächste startet nach 4 s (Halt möglich); sonst fragt HealthLog „Erledigt?“.

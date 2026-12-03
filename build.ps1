@@ -19,8 +19,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$VersionName = '1.4',
-    [int]$VersionCode = 5,
+    [string]$VersionName = '1.5',
+    [int]$VersionCode = 6,
     [switch]$Release,
     [switch]$Install
 )
@@ -61,7 +61,8 @@ $manifestPath = Join-Path $appDir 'app\src\main\AndroidManifest.xml'
 $manifest = [System.IO.File]::ReadAllText($manifestPath)
 # Routinen (seit v1.4): die Apps, die HealthLog der Reihe nach oeffnet, sichtbar machen.
 $manifest = Replace-Once $manifest '<application' @'
-<queries>
+<uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <queries>
         <package android:name="com.daniel.koerperlabor" />
         <package android:name="com.daniel.breathewell" />
         <package android:name="com.daniel.routinencoach" />
@@ -88,7 +89,7 @@ $manifest = Replace-Once $manifest '</activity>' @'
             android:exported="true" />
 '@.TrimEnd() '</activity>'
 Write-TextNoBom -Path $manifestPath -Content $manifest
-foreach ($f in 'HealthOsInbox') {
+foreach ($f in 'HealthOsInbox', 'BackupHub') {
     $src = [System.IO.File]::ReadAllText((Join-Path $ProjectRoot "android-src\$f.java"))
     $src = Replace-Once $src 'package __PACKAGE__;' "package $PackageId;" "package-Platzhalter in $f"
     Write-TextNoBom -Path (Join-Path $javaDir "$f.java") -Content $src

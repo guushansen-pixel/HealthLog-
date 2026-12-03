@@ -701,8 +701,9 @@ VIEWS.settings = () => {
     '<label class="f">Vorlagen (ein Tap trägt die Mahlzeit mit der aktuellen Uhrzeit ein)</label>' +
     s.vorlagen.map((t, i) => '<div class="item"><div class="grow">' + esc(t.was) + '</div><b>' + t.g + ' g</b><button class="ghost small" data-a="deltpl" data-v="' + i + '">✕</button></div>').join('') +
     '<div class="row" style="margin-top:8px"><input type="text" id="t-was" placeholder="Name" class="grow"><input type="number" id="t-g" placeholder="g" class="short" inputmode="decimal"><button data-a="addtpl">+</button></div></div>' +
-    '<div class="card"><h2>Daten</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
-    '<div class="muted small">HealthLog v1.4 · Daten bleiben auf dem Gerät, bis du sie kopierst.</div>';
+    '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
+    '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
+    '<div class="muted small">HealthLog v1.5 · Daten bleiben auf dem Gerät, bis du sie kopierst.</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -899,10 +900,76 @@ Object.assign(ACT, {
   },
 });
 
+// ---------------------------------------------------------------- Sicherung aller Apps (seit v1.5)
+// Jede App (apk-builder-Template, AppBackup.java) schickt einmal am Tag beim Öffnen
+// still ihren Stand hierher (BackupHub.java). Hier: Überblick, Einspielen, alles als
+// eine Datei, täglich automatisch in einen Ordner. Nichts verlässt das Handy.
+const BK_NAMES = { healthlog: 'HealthLog', einkaufsliste: 'Einkaufsliste', vokabeltrainer: 'Vokabeltrainer', lateintrainer: 'Latein-Trainer',
+  intervaltimer: 'IntervalTimer', icebreath: 'Ice Breath', streamkalender: 'Stream-Kalender', merkzirkus: 'Merkzirkus', denkzirkus: 'Denkzirkus', speedreader: 'Speedreader' };
+function bkName(pkg) { const k = String(pkg).replace(/^com\.daniel\./, ''); return (RT_APPS[pkg] || [])[0] || BK_NAMES[k] || k; }
+function fmtSize(b) { return b >= 1048576 ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; }
+function fmtWhen(ts) { const d = new Date(ts); return (dstr(d) === today() ? 'heute' : d.getDate() + '.' + (d.getMonth() + 1) + '.') + ' ' + hmOf(ts); }
+function bkList() {
+  if (window.HL_FAKE_BK) return window.HL_FAKE_BK.list;
+  if (!NATIVE || !NATIVE.backupList) return null;
+  try { return JSON.parse(NATIVE.backupList()) || []; } catch (e) { return []; }
+}
+function bkFolder() {
+  if (window.HL_FAKE_BK) return window.HL_FAKE_BK.folder;
+  try { return NATIVE && NATIVE.backupFolderInfo ? JSON.parse(NATIVE.backupFolderInfo()) : {}; } catch (e) { return {}; }
+}
+function bkAuto(force) { if (NATIVE && NATIVE.backupAuto) try { NATIVE.backupAuto(!!force); } catch (e) { /* ältere Brücke */ } }
+let bkMsg = '';
+window.hlBackupDone = (kind, ok, n, err) => {
+  bkMsg = kind === 'save' ? (ok ? n + ' Apps in die Datei gesichert ✓' : 'Datei nicht gespeichert' + (err ? ': ' + err : '.'))
+    : kind === 'open' ? (ok ? n + ' Apps aus der Datei übernommen ✓ Zum Einspielen bei der App auf „Einspielen“ tippen.' : 'Datei nicht gelesen' + (err ? ': ' + err : '.'))
+    : kind === 'auto' ? (ok ? 'In den Ordner gesichert ✓ (' + n + ' Apps)' : 'Sichern in den Ordner fehlgeschlagen.')
+    : kind === 'folder' ? 'Ordner gewählt.' : '';
+  if (location.hash === '#backup') render('backup');
+};
+VIEWS.backup = () => {
+  const list = bkList(), f = bkFolder() || {};
+  let h = '';
+  if (bkMsg) h += '<div class="card rtp small">' + esc(bkMsg) + '</div>';
+  h += '<div class="card"><h2>Stand der Apps</h2>';
+  if (list === null) h += '<div class="muted small">Nur in der App auf dem Handy.</div>';
+  else if (!list.length) h += '<div class="muted small">Noch keine Sicherung da. Jede App schickt ihren Stand einmal am Tag, sobald du sie öffnest (ab ihrer nächsten Version).</div>';
+  else h += list.map(x => '<div class="item"><div class="grow">' + esc(bkName(x.pkg)) + '<div class="muted small">' + fmtWhen(x.at) + ' · ' + fmtSize(x.size) + (x.pending ? ' · <span class="acc">wird beim nächsten Öffnen eingespielt</span>' : '') + '</div></div>' +
+    (x.pending ? '<button class="ghost small" data-a="bkcancel" data-v="' + esc(x.pkg) + '">Doch nicht</button>' : '<button class="small" data-a="bkrestore" data-v="' + esc(x.pkg) + '">Einspielen</button>') + '</div>').join('');
+  h += '<div class="muted small" style="margin-top:8px">Gesichert werden die Daten jeder App (Einträge, Verlauf, Einstellungen), nicht die App selbst. Alles bleibt auf dem Handy.</div></div>';
+  h += '<div class="card"><h2>Als Datei</h2><button class="block primary" data-a="bkexport">Alles in eine Datei speichern</button><button class="block" data-a="bkimport">Sicherungsdatei einlesen</button>' +
+    '<div class="muted small" style="margin-top:6px">Für den Ernstfall (Handy weg oder neu): die Datei ab und zu auf den PC kopieren. Auf dem neuen Handy erst HealthLog installieren, Datei einlesen, dann je App „Einspielen“.</div></div>';
+  h += '<div class="card"><h2>Täglich automatisch</h2><div class="small">' + (f.folder ? 'Ordner: <b>' + esc(f.folder) + '</b>' + (f.autoAt ? '<br><span class="muted">Zuletzt ' + fmtWhen(f.autoAt) + (f.autoOk ? ' ✓ ' + esc(f.autoName || '') : ' – fehlgeschlagen') + '</span>' : '') : '<span class="muted">Noch kein Ordner gewählt. Dann schreibt HealthLog jeden Tag beim Öffnen eine Datei dorthin und behält die drei neuesten.</span>') + '</div>' +
+    '<div class="row" style="margin-top:8px"><button class="grow" data-a="bkfolder">' + (f.folder ? 'Anderer Ordner' : 'Ordner wählen') + '</button>' + (f.folder ? '<button class="grow" data-a="bknow">Jetzt sichern</button>' : '') + '</div></div>';
+  view.innerHTML = h;
+};
+Object.assign(ACT, {
+  bkrestore(pkg) {
+    const x = (bkList() || []).find(y => y.pkg === pkg); if (!x) return;
+    const name = bkName(pkg), self = pkg === 'com.daniel.healthlog';
+    openModal('<h3>' + esc(name) + ' zurücksetzen?</h3><div class="small">Auf den Stand vom <b>' + fmtWhen(x.at) + '</b>. Was danach in ' + esc(name) + ' dazukam, ist dann weg; der bisherige Stand bleibt als Reserve auf dem Handy.</div>' +
+      '<div class="muted small" style="margin-top:6px">' + (self ? 'HealthLog schließt sich. Beim nächsten Öffnen wird die Sicherung eingespielt.' : esc(name) + ' öffnet sich und spielt die Sicherung beim Start ein.') + '</div>' +
+      '<div class="btns"><button class="ghost" id="b-x">Abbrechen</button><button class="primary bad" id="b-ok">Einspielen</button></div>', m => {
+      m.querySelector('#b-x').onclick = closeModal;
+      m.querySelector('#b-ok').onclick = () => {
+        closeModal();
+        const ok = window.HL_FAKE_BK ? (x.pending = true) : NATIVE && NATIVE.backupRestore && NATIVE.backupRestore(pkg);
+        bkMsg = ok ? name + ' ist vorgemerkt.' + (self ? '' : ' Sollte die App „neu öffnen“ verlangen: einfach nochmal antippen.') : name + ' ließ sich nicht öffnen – beim nächsten Start wird trotzdem eingespielt.';
+        render('backup');
+      };
+    });
+  },
+  bkcancel(pkg) { if (window.HL_FAKE_BK) { const x = HL_FAKE_BK.list.find(y => y.pkg === pkg); if (x) x.pending = false; } else if (NATIVE && NATIVE.backupCancel) NATIVE.backupCancel(pkg); bkMsg = ''; render('backup'); },
+  bkexport() { bkMsg = ''; if (NATIVE && NATIVE.backupExport) NATIVE.backupExport(); },
+  bkimport() { bkMsg = ''; if (NATIVE && NATIVE.backupImport) NATIVE.backupImport(); },
+  bkfolder() { bkMsg = ''; if (NATIVE && NATIVE.backupFolder) NATIVE.backupFolder(); },
+  bknow() { bkMsg = 'Sichere …'; render('backup'); bkAuto(true); },
+});
+
 function render(name) {
   if (!VIEWS[name]) name = 'home';
   const home = name === 'home';
-  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : name === 'routine' ? 'Routine' : 'Einstellungen';
+  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : name === 'routine' ? 'Routine' : name === 'backup' ? 'Sicherung' : 'Einstellungen';
   $('hl').textContent = '‹'; $('hl').onclick = home ? ACT.prev : () => history.back();
   $('hr').textContent = home && cur < today() ? '›' : ''; $('hr').onclick = home ? ACT.next : null;
   VIEWS[name]();
@@ -918,6 +985,7 @@ document.addEventListener('visibilitychange', () => {
   if (follow && cur !== today()) cur = today();
   if (!rtCheckReturn()) route();   // neu zeichnen: Lieferungen und Routine-Stand können sich geändert haben
   publishSoon();
+  bkAuto(false);
 });
 
 // ---------------------------------------------------------------- Selbsttest
@@ -983,6 +1051,7 @@ function hlTests() {
     const s3 = rtSteps(r, { started: 1000, st: { 0: 'open' } }, { 'com.daniel.koerperlabor': { at: 2000 } });
     t('Routine: Lieferung seit Start hakt ab, aeltere nicht', s1[0].state === 'done' && s1[0].auto && s2[0].state === 'open' && s1[1].state === 'skip' && rtNext(s1) === 2 && rtNext(s2) === 0 && s3[0].state === 'open');
     t('Routine: ohne Lauf alles offen, leer = fertig', rtSteps(r, null, {}).every(x => x.state === 'open') && rtNext(rtSteps({ steps: [] }, null, {})) === -1 && RT_DEFAULT.every(x => x.steps.every(k => RT_APPS[k]))); }
+  t('Sicherung: Namen und Größen', bkName('com.daniel.gymcoach') === 'Gym-Coach' && bkName('com.daniel.lateintrainer') === 'Latein-Trainer' && bkName('com.daniel.neu') === 'neu' && fmtSize(2048) === '2 KB' && fmtSize(3 * 1048576) === '3,0 MB' && fmtSize(10) === '1 KB');
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };
@@ -992,6 +1061,7 @@ if (/[?&]debug=1/.test(location.search)) window.HL_TEST = hlTests();
 applyCommands();
 route();
 publishSoon();
+bkAuto(false);
 </script>
 </body>
 </html>
