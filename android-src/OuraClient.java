@@ -38,7 +38,7 @@ import java.security.SecureRandom;
  */
 final class OuraClient {
     private static final String TAG = "OuraClient";
-    private static final String UA = "HealthLog/1.6.3 (Android)";
+    private static final String UA = "HealthLog/1.6.4 (Android)";
     private static final String AUTH = "https://cloud.ouraring.com/oauth/authorize";
     private static final String TOKEN = "https://api.ouraring.com/oauth/token";
     private static final String API = "https://api.ouraring.com/v2/usercollection/";
@@ -104,7 +104,7 @@ final class OuraClient {
                         reply(so, 200, null);
                         String body = "grant_type=authorization_code&code=" + enc(code) + "&redirect_uri=" + enc(REDIRECT)
                                 + "&client_id=" + enc(id) + "&client_secret=" + enc(secret);
-                        if (!saveTokens(a, post(TOKEN, body))) err = "Token-Tausch fehlgeschlagen" + (lastPostErr.isEmpty() ? "" : " (" + lastPostErr + ")");
+                        if (!saveTokens(a, post(TOKEN, body))) err = "Token-Tausch fehlgeschlagen (" + (lastPostErr.isEmpty() ? "Antwort ohne Token" : lastPostErr) + ")";
                         break;
                     }
                 }
@@ -180,18 +180,34 @@ final class OuraClient {
         String at = s.getString("access", "");
         if (!force && !at.isEmpty() && s.getLong("exp", 0) - System.currentTimeMillis() > 5 * 60 * 1000) return at;
         String rt = s.getString("refresh", "");
-        if (rt.isEmpty()) return null;
+        if (rt.isEmpty()) { lastPostErr = "kein Refresh-Token"; return null; }
         String body = "grant_type=refresh_token&refresh_token=" + enc(rt) + "&client_id=" + enc(s.getString("id", ""))
                 + "&client_secret=" + enc(s.getString("secret", ""));
+        lastPostErr = "";
         String res = post(TOKEN, body);
         if (!saveTokens(c, res)) {
+            if (lastPostErr.isEmpty()) lastPostErr = "Antwort ohne Token";
             Log.w(TAG, "Refresh fehlgeschlagen");
             return null;
         }
         return p(c).getString("access", "");
     }
 
-    static volatile String lastPostErr = "";
+    static volatile String lastPostErr = "", lastGetErr = "";
+
+    /** Kurzer Fehlergrund aus Ouras Fehlerantwort (error/detail/error_description), ohne sonstigen Inhalt. */
+    private static String errWhy(HttpURLConnection h) {
+        try {
+            InputStream es = h.getErrorStream();
+            if (es == null) return "";
+            JSONObject o = new JSONObject(read(es));
+            String w = o.optString("error", o.optString("detail", o.optString("message", "")));
+            String d = o.optString("error_description", "");
+            if (!d.isEmpty()) w += ": " + d;
+            if (w.length() > 90) w = w.substring(0, 90);
+            return w.isEmpty() ? "" : " " + w;
+        } catch (Exception e) { return ""; }
+    }
 
     private static String post(String url, String body) {
         HttpURLConnection h = null;
@@ -222,7 +238,7 @@ final class OuraClient {
                 Log.w(TAG, "POST " + lastPostErr);
                 return null;
             }
-            lastPostErr = "Antwort ohne Token";
+            lastPostErr = "";
             return read(h.getInputStream());
         } catch (Exception e) {
             Log.w(TAG, "POST", e);
@@ -253,6 +269,7 @@ final class OuraClient {
                 h.setRequestProperty("User-Agent", UA);
                 int code = h.getResponseCode();
                 status[0] = code;
+                if (code / 100 != 2) lastGetErr = "HTTP " + code + errWhy(h);
                 if (code == 401) continue;
                 if (code / 100 != 2) return null;
                 return read(h.getInputStream());
@@ -268,6 +285,7 @@ final class OuraClient {
     static String fetch(Context c, String start, String end) {
         JSONObject out = new JSONObject();
         try {
+            lastGetErr = ""; lastPostErr = "";
             out.put("from", start).put("to", end);
             for (String ep : ENDPOINTS) {
                 JSONArray all = new JSONArray();
@@ -279,7 +297,7 @@ final class OuraClient {
                     int[] st = { 0 };
                     String res = get(c, u.build().toString(), st);
                     if (res == null) {
-                        if (st[0] == 401) return new JSONObject().put("error", "anmelden").toString();
+                        if (st[0] == 401) return new JSONObject().put("error", "anmelden").put("detail", ep + ": " + lastGetErr + (lastPostErr.isEmpty() ? "" : "; Erneuern: " + lastPostErr)).toString();
                         if (st[0] == -1) return new JSONObject().put("error", "offline").toString();
                         break;   // einzelner Endpunkt fehlt (z. B. ohne Abo) - der Rest zaehlt
                     }

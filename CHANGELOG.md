@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.4 (code 11) – 2026-12-04
+
+- Diagnose: „Bitte neu bei Oura anmelden“ nennt Endpunkt, HTTP-Status und Ouras Fehlergrund sowie das Ergebnis des Token-Erneuerns (Release-Build hat keine Logzeilen).
+
 ## 1.6.3 (code 10) – 2026-12-04
 
 - „Token-Tausch fehlgeschlagen“ nennt jetzt HTTP-Status und Ouras Fehlercode (error/error_description, z. B. invalid_client), nie Antworttext oder Secret.

@@ -515,7 +515,7 @@ window.hlOuraDone = (kind, ok, err) => {
   ouraBusy = false;
   let j = null;
   try { j = window.HL_FAKE_OURA ? JSON.parse(JSON.stringify(window.HL_FAKE_OURA)) : JSON.parse(NATIVE.ouraTake()); } catch (e) { j = null; }
-  if (!j || j.error) { db.oura.err = !j ? 'Fehler' : j.error === 'anmelden' ? 'Bitte neu bei Oura anmelden' : j.error === 'offline' ? 'Kein Netz' : j.error; ouraMsg = ''; }
+  if (!j || j.error) { db.oura.err = !j ? 'Fehler' : j.error === 'anmelden' ? 'Bitte neu bei Oura anmelden' + (j.detail ? ' (' + j.detail + ')' : '') : j.error === 'offline' ? 'Kein Netz' : j.error; ouraMsg = ''; }
   else { const n = ouraMerge(db.oura.days, j); db.oura.last = Date.now(); db.oura.err = ''; ouraMsg = n ? 'Oura: ' + n + ' Tage aktualisiert.' : 'Oura: nichts Neues.'; }
   saveOura(); rerender();
 };
@@ -898,7 +898,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() +
-    '<div class="muted small">HealthLog v1.6.3 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v1.6.4 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
