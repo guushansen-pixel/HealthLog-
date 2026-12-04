@@ -38,7 +38,7 @@ import java.security.SecureRandom;
  */
 final class OuraClient {
     private static final String TAG = "OuraClient";
-    private static final String UA = "HealthLog/1.6.2 (Android)";
+    private static final String UA = "HealthLog/1.6.3 (Android)";
     private static final String AUTH = "https://cloud.ouraring.com/oauth/authorize";
     private static final String TOKEN = "https://api.ouraring.com/oauth/token";
     private static final String API = "https://api.ouraring.com/v2/usercollection/";
@@ -104,7 +104,7 @@ final class OuraClient {
                         reply(so, 200, null);
                         String body = "grant_type=authorization_code&code=" + enc(code) + "&redirect_uri=" + enc(REDIRECT)
                                 + "&client_id=" + enc(id) + "&client_secret=" + enc(secret);
-                        if (!saveTokens(a, post(TOKEN, body))) err = "Token-Tausch fehlgeschlagen";
+                        if (!saveTokens(a, post(TOKEN, body))) err = "Token-Tausch fehlgeschlagen" + (lastPostErr.isEmpty() ? "" : " (" + lastPostErr + ")");
                         break;
                     }
                 }
@@ -191,6 +191,8 @@ final class OuraClient {
         return p(c).getString("access", "");
     }
 
+    static volatile String lastPostErr = "";
+
     private static String post(String url, String body) {
         HttpURLConnection h = null;
         try {
@@ -202,10 +204,29 @@ final class OuraClient {
             h.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
             h.setRequestProperty("User-Agent", UA);
             try (OutputStream os = h.getOutputStream()) { os.write(body.getBytes(StandardCharsets.UTF_8)); }
-            if (h.getResponseCode() / 100 != 2) { Log.w(TAG, "POST " + h.getResponseCode()); return null; }
+            int sc = h.getResponseCode();
+            if (sc / 100 != 2) {
+                // Nur Ouras Fehlercode zeigen (error/error_description), nie den Antworttext oder Anfrageinhalt.
+                String why = "";
+                try {
+                    InputStream es = h.getErrorStream();
+                    if (es != null) {
+                        JSONObject o = new JSONObject(read(es));
+                        why = o.optString("error", o.optString("detail", ""));
+                        String d = o.optString("error_description", "");
+                        if (!d.isEmpty()) why += ": " + d;
+                    }
+                } catch (Exception ignored) { }
+                if (why.length() > 90) why = why.substring(0, 90);
+                lastPostErr = "HTTP " + sc + (why.isEmpty() ? "" : " " + why);
+                Log.w(TAG, "POST " + lastPostErr);
+                return null;
+            }
+            lastPostErr = "Antwort ohne Token";
             return read(h.getInputStream());
         } catch (Exception e) {
             Log.w(TAG, "POST", e);
+            lastPostErr = "Netz: " + e.getClass().getSimpleName();
             return null;
         } finally { if (h != null) h.disconnect(); }
     }

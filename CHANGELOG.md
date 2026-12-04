@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.3 (code 10) – 2026-12-04
+
+- „Token-Tausch fehlgeschlagen“ nennt jetzt HTTP-Status und Ouras Fehlercode (error/error_description, z. B. invalid_client), nie Antworttext oder Secret.
+
 ## 1.6.2 (code 9) – 2026-12-04
 
 - Fix: Der Link „Zurück zu HealthLog“ nach der Oura-Anmeldung führte in Chrome zum Play Store („Nicht gefunden“), weil Chrome nur Activities mit BROWSABLE öffnet. Jetzt eigener Deep Link healthlog://oura (VIEW/BROWSABLE-Filter an MainActivity, singleTop holt die laufende App nach vorn).
