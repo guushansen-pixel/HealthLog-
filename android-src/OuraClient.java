@@ -38,7 +38,7 @@ import java.security.SecureRandom;
  */
 final class OuraClient {
     private static final String TAG = "OuraClient";
-    private static final String UA = "HealthLog/1.6.1 (Android)";
+    private static final String UA = "HealthLog/1.6.2 (Android)";
     private static final String AUTH = "https://cloud.ouraring.com/oauth/authorize";
     private static final String TOKEN = "https://api.ouraring.com/oauth/token";
     private static final String API = "https://api.ouraring.com/v2/usercollection/";
@@ -136,7 +136,7 @@ final class OuraClient {
         String html = "<!DOCTYPE html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
                 + "<body style='font:18px system-ui;background:#12171E;color:#E8EDF2;padding:24px'>"
                 + (msg != null ? "<p>" + msg + "</p>" : "<h2>HealthLog ist mit Oura verbunden.</h2><p>Du kannst diesen Tab schliessen.</p>")
-                + "<p><a style='color:#3FB6A8;font-size:20px' href='intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.daniel.healthlog;end'>Zurueck zu HealthLog</a></p></body>";
+                + "<p><a style='color:#3FB6A8;font-size:20px' href='intent://oura#Intent;scheme=healthlog;package=com.daniel.healthlog;end'>Zurueck zu HealthLog</a></p></body>";
         byte[] b = html.getBytes(StandardCharsets.UTF_8);
         OutputStream os = so.getOutputStream();
         os.write(("HTTP/1.1 " + status + " OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + b.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));

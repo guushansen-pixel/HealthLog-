@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.2 (code 9) – 2026-12-04
+
+- Fix: Der Link „Zurück zu HealthLog“ nach der Oura-Anmeldung führte in Chrome zum Play Store („Nicht gefunden“), weil Chrome nur Activities mit BROWSABLE öffnet. Jetzt eigener Deep Link healthlog://oura (VIEW/BROWSABLE-Filter an MainActivity, singleTop holt die laufende App nach vorn).
+
 ## 1.6.1 (code 8) – 2026-12-04
 
 - Fix: Beim Zurückkommen in die App (z. B. nach dem Kopieren der Oura-Client-Daten) sprang die Seite nach oben und die Felder Client-ID/Secret waren leer. Jetzt bleibt die Position, offene Eingaben werden beim Wechsel gesichert (blur), die Oura-Felder als Entwurf gehalten.

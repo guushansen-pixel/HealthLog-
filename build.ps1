@@ -81,6 +81,16 @@ $manifest = Replace-Once $manifest '<application' @'
 
     <application
 '@.TrimEnd() '<application'
+# Ruecksprung nach der Oura-Anmeldung (seit v1.6.2): Chrome oeffnet nur Activities mit BROWSABLE.
+$manifest = Replace-Once $manifest '</intent-filter>' @'
+</intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="healthlog" android:host="oura" />
+            </intent-filter>
+'@.TrimEnd() '</intent-filter>'
 $manifest = Replace-Once $manifest '</activity>' @'
 </activity>
 
