@@ -50,6 +50,45 @@ public class FileBridge {
     @android.webkit.JavascriptInterface
     public void publishStatus(String json) { if (json != null && json.length() < 100000) HealthOsInbox.publishStatus(activity, json); }
 
+    // ---- Oura (seit v1.6): einziger Netzzugriff, siehe OuraClient.java ------
+    private String ouraResult = null;
+    private volatile boolean ouraBusy = false;
+
+    /** {client, connected, exp} */
+    @android.webkit.JavascriptInterface
+    public String ouraStatus() { return OuraClient.status(activity); }
+
+    @android.webkit.JavascriptInterface
+    public void ouraSetClient(String id, String secret) { OuraClient.setClient(activity, id, secret); }
+
+    @android.webkit.JavascriptInterface
+    public void ouraLogout() { OuraClient.logout(activity); }
+
+    /** Browser-Anmeldung; Ergebnis per window.hlOuraDone('login', ok, fehler). */
+    @android.webkit.JavascriptInterface
+    public void ouraLogin() {
+        OuraClient.login(activity, (ok, err) -> js("hlOuraDone", "'login'," + ok + "," + org.json.JSONObject.quote(err == null ? "" : err)));
+    }
+
+    /** Daten von start bis end im Hintergrund holen; fertig: window.hlOuraDone('fetch'), Inhalt per ouraTake(). */
+    @android.webkit.JavascriptInterface
+    public boolean ouraFetch(final String start, final String end) {
+        if (ouraBusy || start == null || end == null || !start.matches("\\d{4}-\\d{2}-\\d{2}") || !end.matches("\\d{4}-\\d{2}-\\d{2}")) return false;
+        ouraBusy = true;
+        new Thread(() -> {
+            String r = OuraClient.fetch(activity, start, end);
+            synchronized (lock) { ouraResult = r; }
+            ouraBusy = false;
+            js("hlOuraDone", "'fetch',true,''");
+        }, "OuraFetch").start();
+        return true;
+    }
+
+    @android.webkit.JavascriptInterface
+    public String ouraTake() {
+        synchronized (lock) { String s = ouraResult; ouraResult = null; return s == null ? "" : s; }
+    }
+
     // ---- Routinen (seit v1.4): Apps der Reihe nach oeffnen -----------------
     private static boolean allowedPkg(String p) { return p != null && (p.matches("com\\.daniel\\.[a-z0-9]+") || "com.anthropic.claude".equals(p)); }
 

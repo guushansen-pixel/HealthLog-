@@ -1,0 +1,276 @@
+package __PACKAGE__;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URL;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+
+/**
+ * Oura-Abruf (seit v1.6). Einziger Netzzugriff von HealthLog: nur
+ * cloud.ouraring.com (Anmeldung) und api.ouraring.com (Daten, Token).
+ *
+ * Anmeldung per OAuth2 mit Daniels eigener Oura-App (Client-ID/-Secret tippt er
+ * in HealthLog ein). Redirect wie am Laptop: http://localhost:3000/callback -
+ * HealthLog lauscht dafuer kurz auf 127.0.0.1:3000, der Browser liefert den Code
+ * dorthin. Tokens liegen nur in den SharedPreferences "oura" (MODE_PRIVATE,
+ * nicht in der Web-App). Refresh-Tokens gelten nur einmal: jeder Refresh
+ * speichert sofort das neue Paar.
+ */
+final class OuraClient {
+    private static final String TAG = "OuraClient";
+    private static final String AUTH = "https://cloud.ouraring.com/oauth/authorize";
+    private static final String TOKEN = "https://api.ouraring.com/oauth/token";
+    private static final String API = "https://api.ouraring.com/v2/usercollection/";
+    static final String REDIRECT = "http://localhost:3000/callback";
+    private static final int PORT = 3000;
+    private static final String SCOPES = "daily heartrate personal spo2 workout";
+    static final String[] ENDPOINTS = { "sleep", "daily_sleep", "daily_readiness", "daily_activity", "daily_spo2", "daily_stress" };
+    private static volatile ServerSocket server;
+
+    private OuraClient() { }
+
+    private static SharedPreferences p(Context c) { return c.getSharedPreferences("oura", Context.MODE_PRIVATE); }
+
+    static void setClient(Context c, String id, String secret) {
+        p(c).edit().putString("id", id == null ? "" : id.trim()).putString("secret", secret == null ? "" : secret.trim()).apply();
+    }
+
+    static void logout(Context c) { p(c).edit().remove("access").remove("refresh").remove("exp").apply(); }
+
+    /** {client, connected, exp} - nie die Geheimnisse selbst. */
+    static String status(Context c) {
+        SharedPreferences s = p(c);
+        try {
+            return new JSONObject().put("client", !s.getString("id", "").isEmpty() && !s.getString("secret", "").isEmpty())
+                    .put("connected", !s.getString("refresh", "").isEmpty()).put("exp", s.getLong("exp", 0)).toString();
+        } catch (Exception e) { return "{}"; }
+    }
+
+    interface Done { void done(boolean ok, String err); }
+
+    /** Browser zur Oura-Anmeldung oeffnen und auf den Rueckruf warten (max. 10 min). */
+    static void login(final Activity a, final Done cb) {
+        final SharedPreferences s = p(a);
+        final String id = s.getString("id", ""), secret = s.getString("secret", "");
+        if (id.isEmpty() || secret.isEmpty()) { cb.done(false, "Client-ID und Secret fehlen"); return; }
+        byte[] rnd = new byte[16];
+        new SecureRandom().nextBytes(rnd);
+        StringBuilder sb = new StringBuilder();
+        for (byte b : rnd) sb.append(String.format("%02x", b));
+        final String state = sb.toString();
+        closeServer();
+        final ServerSocket ss;
+        try {
+            ss = new ServerSocket(PORT, 4, InetAddress.getByName("127.0.0.1"));
+            ss.setSoTimeout(10 * 60 * 1000);
+            server = ss;
+        } catch (Exception e) {
+            cb.done(false, "Port 3000 belegt");
+            return;
+        }
+        new Thread(() -> {
+            String err = null;
+            try {
+                while (true) {
+                    try (Socket so = ss.accept()) {
+                        BufferedReader r = new BufferedReader(new InputStreamReader(so.getInputStream(), StandardCharsets.UTF_8));
+                        String line = r.readLine();
+                        String path = line == null ? "" : line.split(" ").length > 1 ? line.split(" ")[1] : "";
+                        if (!path.startsWith("/callback")) { reply(so, 404, "Nicht gefunden"); continue; }
+                        String code = query(path, "code"), st = query(path, "state"), e = query(path, "error");
+                        if (e != null) { err = "Oura: " + e; reply(so, 200, "Anmeldung abgebrochen."); break; }
+                        if (code == null || !state.equals(st)) { err = "Antwort passt nicht"; reply(so, 400, "Antwort passt nicht."); break; }
+                        reply(so, 200, null);
+                        String body = "grant_type=authorization_code&code=" + enc(code) + "&redirect_uri=" + enc(REDIRECT)
+                                + "&client_id=" + enc(id) + "&client_secret=" + enc(secret);
+                        if (!saveTokens(a, post(TOKEN, body))) err = "Token-Tausch fehlgeschlagen";
+                        break;
+                    }
+                }
+            } catch (java.net.SocketTimeoutException e) {
+                err = "Zeit abgelaufen";
+            } catch (Exception e) {
+                Log.w(TAG, "Anmeldung", e);
+                err = server == null ? "abgebrochen" : "Fehler bei der Anmeldung";
+            } finally {
+                closeServer();
+            }
+            cb.done(err == null, err);
+        }, "OuraLogin").start();
+        Uri u = Uri.parse(AUTH).buildUpon().appendQueryParameter("response_type", "code").appendQueryParameter("client_id", id)
+                .appendQueryParameter("redirect_uri", REDIRECT).appendQueryParameter("scope", SCOPES).appendQueryParameter("state", state).build();
+        a.runOnUiThread(() -> {
+            try { a.startActivity(new Intent(Intent.ACTION_VIEW, u)); }
+            catch (Exception e) { closeServer(); cb.done(false, "Kein Browser"); }
+        });
+    }
+
+    static void closeServer() {
+        ServerSocket s = server;
+        server = null;
+        if (s != null) try { s.close(); } catch (Exception ignored) { }
+    }
+
+    private static void reply(Socket so, int status, String msg) throws Exception {
+        String html = "<!DOCTYPE html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                + "<body style='font:18px system-ui;background:#12171E;color:#E8EDF2;padding:24px'>"
+                + (msg != null ? "<p>" + msg + "</p>" : "<h2>HealthLog ist mit Oura verbunden.</h2><p>Du kannst diesen Tab schliessen.</p>")
+                + "<p><a style='color:#3FB6A8;font-size:20px' href='intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.daniel.healthlog;end'>Zurueck zu HealthLog</a></p></body>";
+        byte[] b = html.getBytes(StandardCharsets.UTF_8);
+        OutputStream os = so.getOutputStream();
+        os.write(("HTTP/1.1 " + status + " OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + b.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        os.write(b);
+        os.flush();
+    }
+
+    private static String query(String path, String key) {
+        int q = path.indexOf('?');
+        if (q < 0) return null;
+        for (String kv : path.substring(q + 1).split("&")) {
+            int i = kv.indexOf('=');
+            if (i > 0 && kv.substring(0, i).equals(key)) {
+                try { return URLDecoder.decode(kv.substring(i + 1), "UTF-8"); } catch (Exception e) { return null; }
+            }
+        }
+        return null;
+    }
+
+    private static String enc(String s) {
+        try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return ""; }
+    }
+
+    private static synchronized boolean saveTokens(Context c, String json) {
+        if (json == null) return false;
+        try {
+            JSONObject j = new JSONObject(json);
+            String at = j.optString("access_token", ""), rt = j.optString("refresh_token", "");
+            if (at.isEmpty()) return false;
+            SharedPreferences.Editor e = p(c).edit().putString("access", at)
+                    .putLong("exp", System.currentTimeMillis() + j.optLong("expires_in", 3600) * 1000L);
+            if (!rt.isEmpty()) e.putString("refresh", rt);
+            e.commit();
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
+    /** Gueltiger Access-Token oder null (dann ist eine neue Anmeldung noetig). */
+    private static synchronized String token(Context c, boolean force) {
+        SharedPreferences s = p(c);
+        String at = s.getString("access", "");
+        if (!force && !at.isEmpty() && s.getLong("exp", 0) - System.currentTimeMillis() > 5 * 60 * 1000) return at;
+        String rt = s.getString("refresh", "");
+        if (rt.isEmpty()) return null;
+        String body = "grant_type=refresh_token&refresh_token=" + enc(rt) + "&client_id=" + enc(s.getString("id", ""))
+                + "&client_secret=" + enc(s.getString("secret", ""));
+        String res = post(TOKEN, body);
+        if (!saveTokens(c, res)) {
+            Log.w(TAG, "Refresh fehlgeschlagen");
+            return null;
+        }
+        return p(c).getString("access", "");
+    }
+
+    private static String post(String url, String body) {
+        HttpURLConnection h = null;
+        try {
+            h = (HttpURLConnection) new URL(url).openConnection();
+            h.setRequestMethod("POST");
+            h.setConnectTimeout(15000);
+            h.setReadTimeout(30000);
+            h.setDoOutput(true);
+            h.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            try (OutputStream os = h.getOutputStream()) { os.write(body.getBytes(StandardCharsets.UTF_8)); }
+            if (h.getResponseCode() / 100 != 2) { Log.w(TAG, "POST " + h.getResponseCode()); return null; }
+            return read(h.getInputStream());
+        } catch (Exception e) {
+            Log.w(TAG, "POST", e);
+            return null;
+        } finally { if (h != null) h.disconnect(); }
+    }
+
+    private static String read(InputStream in) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        byte[] buf = new byte[1 << 16];
+        int n;
+        while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+        return new String(b.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    /** GET mit Token; bei 401 einmal neu holen. -1 im Status = Netzfehler. */
+    private static String get(Context c, String url, int[] status) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String at = token(c, attempt > 0);
+            if (at == null) { status[0] = 401; return null; }
+            HttpURLConnection h = null;
+            try {
+                h = (HttpURLConnection) new URL(url).openConnection();
+                h.setConnectTimeout(15000);
+                h.setReadTimeout(60000);
+                h.setRequestProperty("Authorization", "Bearer " + at);
+                int code = h.getResponseCode();
+                status[0] = code;
+                if (code == 401) continue;
+                if (code / 100 != 2) return null;
+                return read(h.getInputStream());
+            } catch (Exception e) {
+                status[0] = -1;
+                return null;
+            } finally { if (h != null) h.disconnect(); }
+        }
+        return null;
+    }
+
+    /** Alle ENDPOINTS von start bis end (JJJJ-MM-TT) als {endpoint: [records], from, to}. Fehler: {error}. */
+    static String fetch(Context c, String start, String end) {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("from", start).put("to", end);
+            for (String ep : ENDPOINTS) {
+                JSONArray all = new JSONArray();
+                String next = null;
+                int pages = 0;
+                do {
+                    Uri.Builder u = Uri.parse(API + ep).buildUpon().appendQueryParameter("start_date", start).appendQueryParameter("end_date", end);
+                    if (next != null) u.appendQueryParameter("next_token", next);
+                    int[] st = { 0 };
+                    String res = get(c, u.build().toString(), st);
+                    if (res == null) {
+                        if (st[0] == 401) return new JSONObject().put("error", "anmelden").toString();
+                        if (st[0] == -1) return new JSONObject().put("error", "offline").toString();
+                        break;   // einzelner Endpunkt fehlt (z. B. ohne Abo) - der Rest zaehlt
+                    }
+                    JSONObject j = new JSONObject(res);
+                    JSONArray d = j.optJSONArray("data");
+                    if (d != null) for (int i = 0; i < d.length(); i++) all.put(d.get(i));
+                    next = j.isNull("next_token") ? null : j.optString("next_token", null);
+                    pages++;
+                } while (next != null && !next.isEmpty() && pages < 40);
+                out.put(ep, all);
+            }
+            return out.toString();
+        } catch (Exception e) {
+            Log.w(TAG, "Abruf", e);
+            try { return new JSONObject().put("error", "Fehler").toString(); } catch (Exception x) { return "{\"error\":\"Fehler\"}"; }
+        }
+    }
+}

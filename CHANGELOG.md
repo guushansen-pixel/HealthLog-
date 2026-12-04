@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6 (code 7) – 2026-12-04
+
+- **Oura automatisch:** HealthLog holt die Oura-Werte selbst (`android-src/OuraClient.java`, OAuth2 mit Daniels eigener Oura-App, Redirect `http://localhost:3000/callback`, HealthLog lauscht dafür kurz auf 127.0.0.1:3000). Einziger Netzzugriff der App (INTERNET-Berechtigung, nur cloud/api.ouraring.com); Tokens nur in SharedPreferences. Abruf beim Öffnen, höchstens alle 2 h, beim ersten Mal 120 Tage.
+- **Kompakte Tageszeile** je Aufwach-Tag (`healthlog.oura.v1`) mit den Feldnamen des Analyzer, geteilte Nächte wie im Skill zusammengerechnet; neu: `bdi`, `nadir_anteil`, `teile`, `stress_hoch_min`.
+- **Kennzahlen:** HRV-Normalband (ln-HRV der 60 Nächte davor ± 0,5 SD), 7-Tage-Schnitt, Tage darunter, Einbruch-Nacht (HRV < Band − 2 SD plus Puls +5 oder Temperatur ≥ +0,5), Temperatur zwei Nächte, gehäufte Atemaussetzer, Schlaf werktags (7 Tage), Social Jetlag (28 Tage). Nur Fakten.
+- **Oura-Karte** auf der Startseite, **Oura** in den Einstellungen (Client-ID/Secret, Anmelden, Abrufen, Trennen).
+- **Tagesbericht:** Block `OURA` mit `OURA-JSON` (inkl. `nachsync` der Schritte der letzten 7 Tage); der Debrief-Skill übernimmt ihn statt selbst abzurufen.
+- **Was hilft?** mit Oura-Zielgrößen (HRV, Ruhepuls, Einschlafdauer, Effizienz, Schlafdauer, Readiness) und neuen Gewohnheiten „Letzte Mahlzeit ab 20 Uhr“ und „Ins Bett nach 23:30“. Backup enthält die Oura-Zeilen.
+- Grundlage: Profi-Analyse der Oura-Historie (`../health-os-skills/oura-profi-analyse-2026-12-04.md`, nicht im Repo).
+
 ## 1.5 (code 6) – 2026-12-03
 
 - **Sicherung aller Apps** (Upgrade 5): Einstellungen → „Sicherung aller Apps“. Jede App mit dem neuen apk-builder-Template schickt einmal am Tag beim Öffnen still ihren Datenstand hierher (`AppBackup.java` im Template → Provider `.../backup/<paket>`, nur Daniels Signatur, jede App nur ihre eigene). Übersicht mit Stand und Größe je App.

@@ -26,7 +26,7 @@ Datei-Backup, Zeit- und Zahleneingabe mit der Android-Tastatur.
 
 ## Konventionen
 
-- Alles in `web/index.html`, kein Framework, kein Netzwerk.
+- Alles in `web/index.html`, kein Framework. Netz nur für Oura (seit 1.6): ausschließlich `OuraClient.java` in Java, nie aus der Web-App; Tokens und Client-Secret bleiben in SharedPreferences "oura", nie im localStorage oder Backup.
 - Feldnamen = Feldnamen des Health OS Analyzer. Neue Felder erst mit dem
   Skill `health-os-debrief` abgleichen (Kopie zum Bearbeiten in
   `..\health-os-skills\`), dann in `FLAGS`/`dayJson`/`logText`/`openItems`
@@ -67,3 +67,5 @@ v1.4 (code 5, 2026-12-03): Routinen ueber mehrere Apps (`RT_APPS`, `rtSteps`, `r
 v1.5 (code 6, 2026-12-03): Sammelstelle der gemeinsamen Sicherung (`BackupHub.java`, Provider-Pfade `backup/<paket>[/done|restored|pending]`, Gegenstueck `apk-builder/templates/webview/.../AppBackup.java.tmpl`). Wirkt erst, wenn die anderen Apps mit dem neuen Template gebaut sind (alle am 2026-12-03 neu gebaut). Selbsttest 38/38; Geraetetest 2026-12-04: Schnappschuesse aller 15 Apps und Einspielen (Klangraum) klappen, Ordner-Sicherung auch.
 
 Geraetetest 1.4 (2026-12-04): Routinen laufen am Pixel (Rueckkehr, automatisches Weiter). Daniel hat den 4-s-Countdown nicht bewusst gesehen, kam aber automatisch weiter; falls stoerend: Countdown groesser/laenger machen. Reihenfolge der Ablaeufe noch nicht beurteilt.
+
+v1.6 (code 7, 2026-12-04): Oura-Abruf am Handy (`OuraClient.java`, Brücke `ouraStatus/ouraSetClient/ouraLogin/ouraLogout/ouraFetch/ouraTake`, Web `ouraDays`, `ouraMerge`, `ouraBand`, `ouraStats`, `ouraText`, `ouraSync`, Test mit `window.HL_FAKE_OURA` = Rohdaten). OURA-Block im Tagesbericht ist an den Debrief-Skill gekoppelt (Abschnitt „Oura aus HealthLog“) – Format nur gemeinsam ändern. Selbsttest 45/45, im Browser mit nachgebauten Daten; am Gerät ungetestet (Anmeldung über localhost:3000, Refresh-Token, Abruf).

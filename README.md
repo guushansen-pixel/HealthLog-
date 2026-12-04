@@ -5,7 +5,7 @@ Offline-Android-App: den Tag für Daniels Health OS mit einem Tap erfassen
 Arbeitsende, Training) und als Text an den Health-OS-Chat geben. Dort
 übernimmt der Skill `health-os-debrief` die Werte in den Health OS Analyzer.
 
-Die App hat kein Netzwerk und keinen Zugriff auf den Analyzer. Der Weg ist
+Die App hat (bis auf den Oura-Abruf seit 1.6) kein Netzwerk und keinen Zugriff auf den Analyzer. Der Weg ist
 immer: in der App tippen → "Für Health-OS kopieren" → im Health-OS-Chat
 einfügen.
 
