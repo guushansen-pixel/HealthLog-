@@ -38,6 +38,7 @@ import java.security.SecureRandom;
  */
 final class OuraClient {
     private static final String TAG = "OuraClient";
+    private static final String UA = "HealthLog/1.6.1 (Android)";
     private static final String AUTH = "https://cloud.ouraring.com/oauth/authorize";
     private static final String TOKEN = "https://api.ouraring.com/oauth/token";
     private static final String API = "https://api.ouraring.com/v2/usercollection/";
@@ -199,6 +200,7 @@ final class OuraClient {
             h.setReadTimeout(30000);
             h.setDoOutput(true);
             h.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            h.setRequestProperty("User-Agent", UA);
             try (OutputStream os = h.getOutputStream()) { os.write(body.getBytes(StandardCharsets.UTF_8)); }
             if (h.getResponseCode() / 100 != 2) { Log.w(TAG, "POST " + h.getResponseCode()); return null; }
             return read(h.getInputStream());
@@ -227,6 +229,7 @@ final class OuraClient {
                 h.setConnectTimeout(15000);
                 h.setReadTimeout(60000);
                 h.setRequestProperty("Authorization", "Bearer " + at);
+                h.setRequestProperty("User-Agent", UA);
                 int code = h.getResponseCode();
                 status[0] = code;
                 if (code == 401) continue;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.1 (code 8) – 2026-12-04
+
+- Fix: Beim Zurückkommen in die App (z. B. nach dem Kopieren der Oura-Client-Daten) sprang die Seite nach oben und die Felder Client-ID/Secret waren leer. Jetzt bleibt die Position, offene Eingaben werden beim Wechsel gesichert (blur), die Oura-Felder als Entwurf gehalten.
+- Oura-Hinweis nennt das neue Entwicklerportal developer.ouraring.com/applications (das alte cloud.ouraring.com-Portal ist stillgelegt).
+- OuraClient sendet ausdrücklich einen User-Agent (von Oura verlangt).
+
 ## 1.6 (code 7) – 2026-12-04
 
 - **Oura automatisch:** HealthLog holt die Oura-Werte selbst (`android-src/OuraClient.java`, OAuth2 mit Daniels eigener Oura-App, Redirect `http://localhost:3000/callback`, HealthLog lauscht dafür kurz auf 127.0.0.1:3000). Einziger Netzzugriff der App (INTERNET-Berechtigung, nur cloud/api.ouraring.com); Tokens nur in SharedPreferences. Abruf beim Öffnen, höchstens alle 2 h, beim ersten Mal 120 Tage.

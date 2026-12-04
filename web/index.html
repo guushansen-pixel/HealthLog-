@@ -508,6 +508,7 @@ function ouraSync(force) {
   ouraBusy = !!NATIVE.ouraFetch(start, end);
   if (ouraBusy) { ouraMsg = 'Hole Oura-Daten …'; rerender(); }
 }
+let ouraDraft = { id: '', sec: '' };   // Eingaben ueberleben App-Wechsel (Kopieren aus dem Browser)
 function rerender() { const h = (location.hash || '#home').slice(1); if (h === 'home' || h === 'settings' || h === '') render(h || 'home'); }
 window.hlOuraDone = (kind, ok, err) => {
   if (kind === 'login') { ouraMsg = ok ? 'Mit Oura verbunden.' : 'Anmeldung: ' + err; if (ok) { db.oura.last = 0; ouraSync(true); } rerender(); return; }
@@ -541,9 +542,9 @@ function ouraSettingsCard() {
     '<div class="muted small">' + Object.keys(db.oura.days).length + ' Tage gespeichert' + (db.oura.last ? ' · zuletzt ' + fmtWhen(db.oura.last) : '') + (db.oura.err ? ' · <span class="bad">' + esc(db.oura.err) + '</span>' : '') + '</div>' +
     '<div class="row" style="margin-top:8px"><button class="grow primary" data-a="ourasync">Jetzt abrufen</button><button class="ghost" data-a="ouralogin">Neu anmelden</button><button class="ghost" data-a="ouralogout">Trennen</button></div>';
   else {
-    h += '<div class="small">Einmal mit deiner Oura-App anmelden (Developer-Konto auf cloud.ouraring.com, Redirect-URI <code>http://localhost:3000/callback</code>). Client-ID und Secret gibst du hier selbst ein; sie bleiben nur auf diesem Gerät.</div>' +
-      '<label class="f">Client-ID</label><input type="text" id="o-id" autocomplete="off" autocapitalize="off" spellcheck="false">' +
-      '<label class="f">Client-Secret</label><input type="text" id="o-sec" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+    h += '<div class="small">Einmal mit deiner Oura-App anmelden (Client-ID und Secret auf developer.ouraring.com/applications, Redirect-URI <code>http://localhost:3000/callback</code>). Client-ID und Secret gibst du hier selbst ein; sie bleiben nur auf diesem Gerät.</div>' +
+      '<label class="f">Client-ID</label><input type="text" id="o-id" value="' + esc(ouraDraft.id) + '" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+      '<label class="f">Client-Secret</label><input type="text" id="o-sec" value="' + esc(ouraDraft.sec) + '" autocomplete="off" autocapitalize="off" spellcheck="false">' +
       '<button class="block primary" data-a="ouralogin">' + (s.client ? 'Bei Oura anmelden' : 'Speichern und bei Oura anmelden') + '</button>' +
       (s.client ? '<div class="muted small" style="margin-top:4px">Client-Daten sind gespeichert; leer lassen, um sie zu behalten.</div>' : '');
   }
@@ -897,7 +898,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() +
-    '<div class="muted small">HealthLog v1.6 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v1.6.1 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -1083,7 +1084,7 @@ Object.assign(ACT, {
     const id = $('o-id'), sec = $('o-sec');
     if (id && sec && (id.value.trim() || sec.value.trim())) {
       if (!id.value.trim() || !sec.value.trim()) { ouraMsg = 'Bitte Client-ID und Secret eintragen.'; render('settings'); return; }
-      NATIVE.ouraSetClient(id.value.trim(), sec.value.trim());
+      NATIVE.ouraSetClient(id.value.trim(), sec.value.trim()); ouraDraft = { id: '', sec: '' };
     } else if (!(ouraStatus() || {}).client) { ouraMsg = 'Bitte Client-ID und Secret eintragen.'; render('settings'); return; }
     ouraMsg = 'Browser öffnet sich – dort bei Oura anmelden und zulassen, dann zurück zu HealthLog.'; render('settings');
     NATIVE.ouraLogin();
@@ -1184,11 +1185,17 @@ function route() { const h = (location.hash || '#home').slice(1); render(h); if 
 window.addEventListener('hashchange', route);
 // Bleibt die App ueber Nacht offen, springt "heute" beim Zurueckkommen mit.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
+  if (document.hidden) {
+    // Offene Eingabe sichern: blur loest change aus (speichert), Oura-Felder als Entwurf merken.
+    const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();
+    if ($('o-id')) ouraDraft = { id: $('o-id').value, sec: $('o-sec').value };
+    return;
+  }
+  const y = window.scrollY, h0 = location.hash;
   applyCommands();
   rtInst = null;
   if (follow && cur !== today()) cur = today();
-  if (!rtCheckReturn()) route();   // neu zeichnen: Lieferungen und Routine-Stand können sich geändert haben
+  if (!rtCheckReturn()) { render((location.hash || '#home').slice(1)); if (location.hash === h0) window.scrollTo(0, y); }   // neu zeichnen, Position behalten
   publishSoon();
   bkAuto(false);
   ouraSync(false);
