@@ -38,7 +38,7 @@ import java.security.SecureRandom;
  */
 final class OuraClient {
     private static final String TAG = "OuraClient";
-    private static final String UA = "HealthLog/1.6.4 (Android)";
+    private static final String UA = "HealthLog/1.6.5 (Android)";
     private static final String AUTH = "https://cloud.ouraring.com/oauth/authorize";
     private static final String TOKEN = "https://api.ouraring.com/oauth/token";
     private static final String API = "https://api.ouraring.com/v2/usercollection/";
@@ -56,14 +56,14 @@ final class OuraClient {
         p(c).edit().putString("id", id == null ? "" : id.trim()).putString("secret", secret == null ? "" : secret.trim()).apply();
     }
 
-    static void logout(Context c) { p(c).edit().remove("access").remove("refresh").remove("exp").apply(); }
+    static void logout(Context c) { p(c).edit().remove("access").remove("refresh").remove("exp").remove("scope").apply(); }
 
     /** {client, connected, exp} - nie die Geheimnisse selbst. */
     static String status(Context c) {
         SharedPreferences s = p(c);
         try {
             return new JSONObject().put("client", !s.getString("id", "").isEmpty() && !s.getString("secret", "").isEmpty())
-                    .put("connected", !s.getString("refresh", "").isEmpty()).put("exp", s.getLong("exp", 0)).toString();
+                    .put("connected", !s.getString("refresh", "").isEmpty()).put("exp", s.getLong("exp", 0)).put("scope", s.getString("scope", "")).toString();
         } catch (Exception e) { return "{}"; }
     }
 
@@ -74,11 +74,21 @@ final class OuraClient {
         final SharedPreferences s = p(a);
         final String id = s.getString("id", ""), secret = s.getString("secret", "");
         if (id.isEmpty() || secret.isEmpty()) { cb.done(false, "Client-ID und Secret fehlen"); return; }
+        s.edit().remove("scope").apply();
         byte[] rnd = new byte[16];
         new SecureRandom().nextBytes(rnd);
         StringBuilder sb = new StringBuilder();
         for (byte b : rnd) sb.append(String.format("%02x", b));
         final String state = sb.toString();
+        // PKCE (von Oura empfohlen): Verifier 64 Zeichen, Challenge = base64url(SHA-256), ohne Polsterung
+        byte[] vr = new byte[48];
+        new SecureRandom().nextBytes(vr);
+        final String verifier = android.util.Base64.encodeToString(vr, android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP);
+        String challenge;
+        try {
+            challenge = android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)),
+                    android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP);
+        } catch (Exception e) { cb.done(false, "SHA-256 fehlt"); return; }
         closeServer();
         final ServerSocket ss;
         try {
@@ -103,7 +113,7 @@ final class OuraClient {
                         if (code == null || !state.equals(st)) { err = "Antwort passt nicht"; reply(so, 400, "Antwort passt nicht."); break; }
                         reply(so, 200, null);
                         String body = "grant_type=authorization_code&code=" + enc(code) + "&redirect_uri=" + enc(REDIRECT)
-                                + "&client_id=" + enc(id) + "&client_secret=" + enc(secret);
+                                + "&client_id=" + enc(id) + "&client_secret=" + enc(secret) + "&code_verifier=" + enc(verifier);
                         if (!saveTokens(a, post(TOKEN, body))) err = "Token-Tausch fehlgeschlagen (" + (lastPostErr.isEmpty() ? "Antwort ohne Token" : lastPostErr) + ")";
                         break;
                     }
@@ -118,8 +128,8 @@ final class OuraClient {
             }
             cb.done(err == null, err);
         }, "OuraLogin").start();
-        Uri u = Uri.parse(AUTH).buildUpon().appendQueryParameter("response_type", "code").appendQueryParameter("client_id", id)
-                .appendQueryParameter("redirect_uri", REDIRECT).appendQueryParameter("scope", SCOPES).appendQueryParameter("state", state).build();
+        Uri u = Uri.parse(AUTH + "?response_type=code&client_id=" + enc(id) + "&redirect_uri=" + enc(REDIRECT)
+                + "&scope=" + enc(SCOPES) + "&state=" + enc(state) + "&code_challenge=" + enc(challenge) + "&code_challenge_method=S256");
         a.runOnUiThread(() -> {
             try { a.startActivity(new Intent(Intent.ACTION_VIEW, u)); }
             catch (Exception e) { closeServer(); cb.done(false, "Kein Browser"); }
@@ -169,6 +179,8 @@ final class OuraClient {
             SharedPreferences.Editor e = p(c).edit().putString("access", at)
                     .putLong("exp", System.currentTimeMillis() + j.optLong("expires_in", 3600) * 1000L);
             if (!rt.isEmpty()) e.putString("refresh", rt);
+            String sc = j.optString("scope", "");
+            if (!sc.isEmpty()) e.putString("scope", sc);
             e.commit();
             return true;
         } catch (Exception e) { return false; }

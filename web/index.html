@@ -540,6 +540,8 @@ function ouraSettingsCard() {
   let h = '<div class="card"><h2>Oura</h2>';
   if (s.connected) h += '<div class="small"><span class="good">✓ Verbunden.</span> HealthLog holt die Werte beim Öffnen, höchstens alle 2 Stunden.</div>' +
     '<div class="muted small">' + Object.keys(db.oura.days).length + ' Tage gespeichert' + (db.oura.last ? ' · zuletzt ' + fmtWhen(db.oura.last) : '') + (db.oura.err ? ' · <span class="bad">' + esc(db.oura.err) + '</span>' : '') + '</div>' +
+    (s.scope ? '<div class="muted small">Freigegeben: ' + esc(s.scope) + '</div>' : '') +
+    (/scope/i.test(db.oura.err || '') ? '<div class="small" style="margin-top:4px">Oura hat nicht alle Bereiche freigegeben. Tippe „Neu anmelden“ und hake auf der Oura-Seite alle Bereiche an (vor allem Tageswerte/daily).</div>' : '') +
     '<div class="row" style="margin-top:8px"><button class="grow primary" data-a="ourasync">Jetzt abrufen</button><button class="ghost" data-a="ouralogin">Neu anmelden</button><button class="ghost" data-a="ouralogout">Trennen</button></div>';
   else {
     h += '<div class="small">Einmal mit deiner Oura-App anmelden (Client-ID und Secret auf developer.ouraring.com/applications, Redirect-URI <code>http://localhost:3000/callback</code>). Client-ID und Secret gibst du hier selbst ein; sie bleiben nur auf diesem Gerät.</div>' +
@@ -898,7 +900,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() +
-    '<div class="muted small">HealthLog v1.6.4 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v1.6.5 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)

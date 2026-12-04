@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.5 (code 12) – 2026-12-04
+
+- Fix-Versuch „Token is not authorized access daily scope“: Authorize-URL jetzt exakt wie in Ouras Beispielen (scope mit „+“ statt %20) plus PKCE (S256, code_verifier beim Tausch).
+- Freigegebene Bereiche (scope aus der Token-Antwort) werden gespeichert und in der Oura-Karte angezeigt; bei Scope-Fehlern ein Hinweis, alle Bereiche anzuhaken.
+
 ## 1.6.4 (code 11) – 2026-12-04
 
 - Diagnose: „Bitte neu bei Oura anmelden“ nennt Endpunkt, HTTP-Status und Ouras Fehlergrund sowie das Ergebnis des Token-Erneuerns (Release-Build hat keine Logzeilen).
