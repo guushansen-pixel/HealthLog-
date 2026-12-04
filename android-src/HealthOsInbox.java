@@ -36,6 +36,10 @@ import java.util.Map;
  * Sichtbarwerden anwendet (takeCommands). query .../status liefert eine Zeile
  * "json" = {status (von der Web-App per publishStatus), pending, inbox (7 Tage)}.
  *
+ * Seit v1.7 (Gedaechtnis in Fundus): query .../history liefert je Tag eine Zeile
+ * (date, json) aus der Datei, die die Web-App per publishHistory schreibt;
+ * selectionArgs[0] = erstes Datum (optional).
+ *
  * Seit v1.5 (gemeinsame Sicherung, BackupHub.java): .../backup/<paket>
  * openFile "w" schreibt, "r" liest die Sicherung; insert .../done uebernimmt
  * sie, insert .../restored loescht die Vormerkung, query .../pending hat eine
@@ -103,6 +107,24 @@ public class HealthOsInbox extends ContentProvider {
         c.getSharedPreferences(CMD, Context.MODE_PRIVATE).edit().putString("status", json).apply();
     }
 
+    static final String HISTORY = "healthos_history.json";
+
+    static synchronized void publishHistory(Context c, String json) {
+        File tmp = new File(c.getFilesDir(), HISTORY + ".tmp");
+        try (java.io.OutputStream o = new java.io.FileOutputStream(tmp)) {
+            o.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception e) { tmp.delete(); return; }
+        if (!tmp.renameTo(new File(c.getFilesDir(), HISTORY))) tmp.delete();
+    }
+
+    private static synchronized String readHistory(Context c) throws java.io.IOException {
+        File f = new File(c.getFilesDir(), HISTORY);
+        if (!f.exists()) return null;
+        byte[] b = new byte[(int) f.length()];
+        try (java.io.InputStream in = new java.io.FileInputStream(f)) { int off = 0, n; while (off < b.length && (n = in.read(b, off, b.length - off)) > 0) off += n; }
+        return new String(b, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     @Override
     public Uri insert(Uri uri, ContentValues v) {
         Context c = getContext();
@@ -164,6 +186,22 @@ public class HealthOsInbox extends ContentProvider {
         if (bk != null && "pending".equals(u.getLastPathSegment())) {
             MatrixCursor m = new MatrixCursor(new String[] { "pending" });
             if (BackupHub.pending(c, bk)) m.addRow(new Object[] { 1 });
+            return m;
+        }
+        if (c != null && u != null && "history".equals(u.getLastPathSegment())) {
+            check(c);
+            String since = a != null && a.length > 0 && a[0] != null ? a[0] : "";
+            MatrixCursor m = new MatrixCursor(new String[] { "date", "json" });
+            try {
+                String raw = readHistory(c);
+                if (raw == null) return m;
+                JSONObject days = new JSONObject(raw).optJSONObject("days");
+                if (days == null) return m;
+                java.util.List<String> keys = new java.util.ArrayList<>();
+                for (java.util.Iterator<String> it = days.keys(); it.hasNext(); ) { String k = it.next(); if (k.compareTo(since) >= 0) keys.add(k); }
+                java.util.Collections.sort(keys);
+                for (String k : keys) m.addRow(new Object[] { k, days.get(k).toString() });
+            } catch (Exception e) { android.util.Log.w("HealthOsInbox", "history", e); }
             return m;
         }
         if (c == null || u == null || !"status".equals(u.getLastPathSegment())) return null;

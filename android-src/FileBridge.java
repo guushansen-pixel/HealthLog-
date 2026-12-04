@@ -50,6 +50,10 @@ public class FileBridge {
     @android.webkit.JavascriptInterface
     public void publishStatus(String json) { if (json != null && json.length() < 100000) HealthOsInbox.publishStatus(activity, json); }
 
+    /** Ganzer Verlauf fuer Fundus (Tageskarten, seit v1.7); liest nur eine App mit Daniels Signatur. */
+    @android.webkit.JavascriptInterface
+    public void publishHistory(String json) { if (json != null && json.length() < 8000000) HealthOsInbox.publishHistory(activity, json); }
+
     // ---- Oura (seit v1.6): einziger Netzzugriff, siehe OuraClient.java ------
     private String ouraResult = null;
     private volatile boolean ouraBusy = false;

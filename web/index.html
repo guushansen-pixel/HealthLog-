@@ -583,7 +583,39 @@ function statusJson() {
   return JSON.stringify(st);
 }
 let pubT = 0;
-function publishSoon() { if (!NATIVE || !NATIVE.publishStatus) return; clearTimeout(pubT); pubT = setTimeout(() => { try { NATIVE.publishStatus(statusJson()); } catch (e) { /* ohne Freigabe weiter */ } }, 300); }
+function publishSoon() { publishHistorySoon(); if (!NATIVE || !NATIVE.publishStatus) return; clearTimeout(pubT); pubT = setTimeout(() => { try { NATIVE.publishStatus(statusJson()); } catch (e) { /* ohne Freigabe weiter */ } }, 300); }
+// ---- Gedaechtnis fuer Fundus (seit v1.7) ----
+// Fundus legt pro Tag eine Tageskarte an und liest dafuer den ganzen Verlauf:
+// HealthLog-Tag und Oura als Text, die flache Zeile aus rowsAll (Zahlen und
+// Ja/Nein, auch aus dem dauerhaften Archiv) und die Lieferungen der anderen
+// Apps aus dem Briefkasten (nur 14 Tage da, Fundus bewahrt sie auf).
+// Liegt als Datei in der App (HealthOsInbox.publishHistory), lesen darf nur
+// eine App mit Daniels Signatur (.../history).
+function stripJson(t) { return String(t || '').replace(/\n*([A-Z]+)-JSON-START[\s\S]*?\1-JSON-ENDE\n*/g, '\n').trim(); }
+function historyJson(inboxOf) {
+  const rows = rowsAll(db.days, db.metrics, db.settings.ziel), out = {};
+  for (const dt of Object.keys(rows).sort()) {
+    const x = { row: rows[dt] }, d = db.days[dt];
+    if (d && Object.keys(dayJson(d)).length > 1) x.hl = stripJson(logText(d, db.settings.ziel));
+    const o = ouraText(db.oura.days || {}, dt); if (o) x.oura = stripJson(o);
+    if (x.hl || x.oura || Object.keys(x.row).length) out[dt] = x;
+  }
+  for (let i = 0; i < 14; i++) {
+    const dt = addDays(today(), -i), ib = inboxOf(dt) || {};
+    for (const pkg in ib) {
+      if (!ib[pkg] || !ib[pkg].text) continue;
+      const x = out[dt] || (out[dt] = { row: {} });
+      (x.apps = x.apps || {})[pkg] = { text: stripJson(ib[pkg].text), at: ib[pkg].at || 0 };
+    }
+  }
+  return JSON.stringify({ v: 1, at: Date.now(), ziel: db.settings.ziel, days: out });
+}
+let histT = 0;
+function publishHistorySoon() {
+  if (!NATIVE || !NATIVE.publishHistory) return;
+  clearTimeout(histT);
+  histT = setTimeout(() => { try { archiveInbox(); NATIVE.publishHistory(historyJson(inboxFor)); } catch (e) { /* naechstes Mal */ } }, 1500);
+}
 function activeExp() { return db.exps.find(e => !e.closed && addDays(e.start, e.days - 1) >= today() && e.start <= today()) || null; }
 function expHomeCard() {
   const e = activeExp(); if (!e) return '';
@@ -900,7 +932,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() +
-    '<div class="muted small">HealthLog v1.6.5 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v1.7 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -1212,6 +1244,15 @@ function hlTests() {
     gewicht: 85.9, stress_n: 3, me_time_min: 120, arbeitsende: '18:40', training_typ: 'Tag A' };
   { const dd = emptyDay('2026-12-02'); const rt = reportText(dd, 135, { 'com.daniel.gymcoach': { text: 'GYMCOACH 2026-12-02\nBankdrücken', at: 1 }, 'com.daniel.koerperlabor': { text: 'KOERPERLABOR 2026-12-02', at: 1 }, 'com.fremd.app': { text: 'X', at: 1 } });
     t('Tagesbericht: Kopf, Reihenfolge, nur bekannte Apps', rt.startsWith('HEALTHOS-TAG 2026-12-02') && rt.includes('HealthLog + Körper-Labor, Gym-Coach') && rt.indexOf('HEALTHLOG 2026-12-02') < rt.indexOf('KOERPERLABOR') && rt.indexOf('KOERPERLABOR') < rt.indexOf('GYMCOACH') && !rt.includes('\nX'), rt.slice(0, 80)); }
+  { const svD = db.days, svM = db.metrics, svO = db.oura.days;
+    db.days = { '2026-12-01': Object.assign(emptyDay('2026-12-01'), { training_typ: 'Tag A', supps_ok: true }), '2026-12-02': emptyDay('2026-12-02') };
+    db.metrics = { '2026-11-20': { atmung_ok: true, atmung_min: 12 } }; db.oura.days = { '2026-12-01': { schlaf_h: 7.2, hrv: 44 } };
+    const hj = JSON.parse(historyJson(dt => dt === today() ? { 'com.daniel.gymcoach': { text: 'GYMCOACH x\nGYMCOACH-JSON-START\n{"a":1}\nGYMCOACH-JSON-ENDE', at: 5 } } : {}));
+    const d1 = hj.days['2026-12-01'];
+    t('Verlauf fuer Fundus: Tag, Oura, Archiv, Lieferung ohne JSON',
+      d1 && d1.hl.startsWith('HEALTHLOG 2026-12-01') && !d1.hl.includes('JSON') && d1.oura.startsWith('OURA') && d1.row.kraft === true && d1.row.hrv === 44 &&
+      hj.days['2026-11-20'].row.atmung_min === 12 && !(hj.days['2026-12-02'] && hj.days['2026-12-02'].hl) && hj.days[today()].apps['com.daniel.gymcoach'].text === 'GYMCOACH x', JSON.stringify(hj).slice(0, 300));
+    db.days = svD; db.metrics = svM; db.oura.days = svO; }
   t('Freitag komplett: nichts offen', openItems(full).length === 0, openItems(full).join());
   t('leerer Werktag: 14 Pflichtpunkte', openItems(emptyDay('2026-11-13')).length === 14, openItems(emptyDay('2026-11-13')).length);
   t('Samstag: Arbeitsende keine Pflicht', openItems(emptyDay('2026-11-14')).indexOf('Arbeitsende') < 0 && openItems(emptyDay('2026-11-14')).length === 13);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7 (code 13) – 2026-12-04
+
+- **Verlauf für Fundus** (Gedächtnis über alle Apps): `historyJson` bündelt je Tag den HealthLog-Text, Oura, die flache Zeile aus `rowsAll` (auch aus dem dauerhaften Archiv) und die Lieferungen der anderen Apps der letzten 14 Tage, jeweils ohne JSON-Blöcke. Die Web-App schreibt das nach jeder Änderung (1,5 s verzögert) per `publishHistory` in eine Datei; `HealthOsInbox` liefert sie unter `.../history` (eine Zeile je Tag, `selectionArgs[0]` = erstes Datum), nur an Apps mit Daniels Signatur.
+
 ## 1.6.5 (code 12) – 2026-12-04
 
 - Fix-Versuch „Token is not authorized access daily scope“: Authorize-URL jetzt exakt wie in Ouras Beispielen (scope mit „+“ statt %20) plus PKCE (S256, code_verifier beim Tausch).
