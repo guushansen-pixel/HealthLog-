@@ -241,9 +241,50 @@ public class FileBridge {
         return true;
     }
 
+    // ---- Essensfoto + Gemini Nano (seit 1.9, MealPhoto.java / HlAi.java) ----
+    private HlAi ai;
+    private volatile String photo = null;
+
+    private HlAi ai() { if (ai == null) ai = new HlAi(activity, webView); return ai; }
+
+    @JavascriptInterface
+    public String aiStatus() { return ai().status(); }
+
+    @JavascriptInterface
+    public void aiDownload() { ai().download(); }
+
+    @JavascriptInterface
+    public void aiPrompt(int id, String text, String imageB64) { ai().prompt(id, text == null ? "" : text, imageB64 == null ? "" : imageB64); }
+
+    /** Kamera (true) oder Galerie (false). Ergebnis: window.hlPhoto(ok, fehler), Bild per takePhoto(). */
+    @JavascriptInterface
+    public void photoPick(final boolean camera) {
+        activity.runOnUiThread(() -> {
+            if (!MealPhoto.start(activity, camera)) js("hlPhoto", "false," + org.json.JSONObject.quote(camera ? "Keine Kamera-App gefunden" : "Keine Galerie gefunden"));
+        });
+    }
+
+    @JavascriptInterface
+    public String takePhoto() { String p = photo; photo = null; return p == null ? "" : p; }
+
+    private boolean onPhotoResult(int requestCode, int resultCode, final Intent data) {
+        if (requestCode != MealPhoto.REQ_PHOTO) return false;
+        if (resultCode != Activity.RESULT_OK) { MealPhoto.file(activity).delete(); js("hlPhoto", "false,''"); return true; }
+        new Thread(() -> {
+            try {
+                photo = MealPhoto.read(activity, data);
+                js("hlPhoto", "true,''");
+            } catch (Exception e) {
+                js("hlPhoto", "false," + org.json.JSONObject.quote(String.valueOf(e.getMessage())));
+            }
+        }, "MealPhoto").start();
+        return true;
+    }
+
     FileBridge(Activity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;
+        ai();   // Status frueh pruefen, damit der Dialog sofort weiss, ob Nano bereit ist
     }
 
     @JavascriptInterface
@@ -324,6 +365,7 @@ public class FileBridge {
     /** Aus MainActivity.onActivityResult. true, wenn das Ergebnis uns gehoert. */
     boolean onResult(int requestCode, int resultCode, Intent data) {
         if (onBackupResult(requestCode, resultCode, data)) return true;
+        if (onPhotoResult(requestCode, resultCode, data)) return true;
         if (requestCode != REQ_SAVE && requestCode != REQ_OPEN) return false;
         Uri uri = (resultCode == Activity.RESULT_OK && data != null) ? data.getData() : null;
 

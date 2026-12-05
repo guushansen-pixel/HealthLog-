@@ -38,7 +38,7 @@ Datei-Backup, Zeit- und Zahleneingabe mit der Android-Tastatur.
 - Kein `confirm()`/`alert()`: Der WebView hat keinen WebChromeClient.
 - Seed-Vorlagen greifen nur beim ersten Start; Änderungen für ein
   installiertes Gerät brauchen einen Schritt in `migrate()`.
-- Die App empfiehlt nichts und bewertet nichts (das macht der Health-OS-Chat).
+- Die App empfiehlt nichts und bewertet nichts (das macht der Health-OS-Chat). Ausnahme auf Daniels Wunsch (2026-12-05): die Hebel der Prognose („Was heute Abend noch hilft“) – nur aus seinen eigenen Daten, nur in sinnvoller Richtung.
 
 ## Aktueller Stand
 
@@ -75,3 +75,5 @@ v1.6.1–1.6.5 (2026-12-04, Gerätetest-Fixes): Eingaben/Scroll überleben App-W
 v1.7 (code 13, 2026-12-04): Verlauf für Fundus 2.8 (`historyJson`, `publishHistorySoon`, Brücke `publishHistory`, Provider `.../history`, Datei `healthos_history.json` im App-Speicher). Formatänderungen am Verlauf mit Fundus `memApply`/`dayBody` abstimmen. Selbsttest 46/46; am Gerät ungetestet.
 
 v1.8 (code 14, 2026-12-05): Prognose „Morgen früh“ (`FC_TARGETS`, `FC_LEVERS` mit Art g/b/x, `fcFit`/`fcPredict`/`forecast`/`fcBacktest`, `fcHomeCard`, `fcCheck`, `fcReportText`, `fcInsightsCard`; kv `healthlog.forecast.v1`). Uhrzeit im Test über `window.HL_NOW_H`. Achtung: Oura-Werte am Datum D gehören zur Nacht vor D; `lesen_ok` meint den Vorabend und ist deshalb kein Hebel. Selbsttest 53/53 (im Browser mit erfundenen 120 Tagen); am Gerät ungetestet.
+
+v1.9 (code 15, 2026-12-05): Protein per Essensfoto (`FOODS`, `foodMatch`, `parseNanoFoods`, `photoRows`, `photoTemplate`, `photoDialog`; `HlAi.java`, `MealPhoto.java`, Provider `${applicationId}.photo`). Nano schätzt nur Lebensmittel und Mengen, das Protein rechnet die Tabelle. Build braucht jetzt AndroidX + genai-prompt (wie Fundus). Selbsttest 58/58, Dialog im Browser mit nachgespieltem Foto; am Gerät ungetestet (Kamera-Rückgabe, Nano-Qualität bei Essen, Antwortzeit).

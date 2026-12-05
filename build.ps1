@@ -19,8 +19,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$VersionName = '1.8',
-    [int]$VersionCode = 14,
+    [string]$VersionName = '1.9',
+    [int]$VersionCode = 15,
     [switch]$Release,
     [switch]$Install
 )
@@ -94,6 +94,13 @@ $manifest = Replace-Once $manifest '</intent-filter>' @'
 $manifest = Replace-Once $manifest '</activity>' @'
 </activity>
 
+        <!-- Essensfoto (seit 1.9): Kamera schreibt in eine Cache-Datei, nur mit Freigabe (MealPhoto.java) -->
+        <provider
+            android:name=".MealPhoto"
+            android:authorities="${applicationId}.photo"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <!-- Briefkasten fuer den Tagesbericht: nur Apps mit derselben Signatur (HealthOsInbox.java) -->
         <provider
             android:name=".HealthOsInbox"
@@ -101,11 +108,26 @@ $manifest = Replace-Once $manifest '</activity>' @'
             android:exported="true" />
 '@.TrimEnd() '</activity>'
 Write-TextNoBom -Path $manifestPath -Content $manifest
-foreach ($f in 'HealthOsInbox', 'BackupHub', 'OuraClient') {
+foreach ($f in 'HealthOsInbox', 'BackupHub', 'OuraClient', 'HlAi', 'MealPhoto') {
     $src = [System.IO.File]::ReadAllText((Join-Path $ProjectRoot "android-src\$f.java"))
     $src = Replace-Once $src 'package __PACKAGE__;' "package $PackageId;" "package-Platzhalter in $f"
     Write-TextNoBom -Path (Join-Path $javaDir "$f.java") -Content $src
 }
+
+# --- Gradle: AndroidX + ML Kit GenAI (Gemini Nano, seit 1.9), minSdk 26 -------
+$propsPath = Join-Path $appDir 'gradle.properties'
+$props = [System.IO.File]::ReadAllText($propsPath)
+$props = Replace-Once $props 'android.useAndroidX=false' 'android.useAndroidX=true' 'useAndroidX'
+Write-TextNoBom -Path $propsPath -Content $props
+$gradlePath = Join-Path $appDir 'app\build.gradle.kts'
+$gradle = [System.IO.File]::ReadAllText($gradlePath)
+$gradle = Replace-Once $gradle 'minSdk = 24' 'minSdk = 26' 'minSdk'
+$gradle = Replace-Once $gradle 'dependencies {' @'
+dependencies {
+    // Gemini Nano auf dem Geraet (ML Kit GenAI Prompt API, nutzt Android AICore) fuers Essensfoto
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
+'@.TrimEnd() 'dependencies-Block'
+Write-TextNoBom -Path $gradlePath -Content $gradle
 
 # --- FileBridge.java -------------------------------------------------------
 $bridge = [System.IO.File]::ReadAllText((Join-Path $ProjectRoot 'android-src\FileBridge.java'))

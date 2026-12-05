@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9 (code 15) – 2026-12-05
+
+- **Protein per Essensfoto:** Protein-Karte → „📷 Foto“ → Kamera oder Galerie. Gemini Nano (auf dem Handy, ML Kit GenAI wie in Fundus) nennt die Lebensmittel mit geschätzter Menge; das Protein rechnet HealthLog selbst aus der eingebauten Tabelle `FOODS` (rund 75 Lebensmittel, g Protein je 100 g). Jede Zeile lässt sich umstellen (Auswahl, −/+), unbekannte Lebensmittel wählst du aus der Tabelle, „+ Lebensmittel von Hand“ geht auch ohne Foto. Erkennt HealthLog eine deiner Vorlagen (z. B. Skyr → Skyr-Bowl), bietet es sie an. Eingetragen wird erst nach „Eintragen“.
+- Das Foto wird nicht gespeichert: Die Kamera schreibt über den eigenen Provider `MealPhoto` (ohne Kamera-Berechtigung) in eine Cache-Datei, die nach dem Lesen gelöscht wird; verkleinert auf 1024 px, EXIF-Drehung berücksichtigt.
+- Technik: `HlAi.java` (Kopie von Fundus `FundusAi.java`, Rückruf `window.hlAi`), `MealPhoto.java`, Brücke `aiStatus/aiDownload/aiPrompt/photoPick/takePhoto`; Build mit AndroidX, minSdk 26 und `com.google.mlkit:genai-prompt`. Browser-Test mit `window.HL_FAKE_PHOTO` (Base64) und `window.HL_FAKE_NANO` (Antworttext).
+
 ## 1.8 (code 14) – 2026-12-05
 
 - **Prognose „Morgen früh“:** ab 18 Uhr sagt HealthLog HRV, Readiness und Schlafdauer der kommenden Nacht voraus, mit Spanne (so weit lag sie in 2 von 3 Nächten). Gelernt nur aus den eigenen Tagen: Abweichung vom eigenen 14-Tage-Schnitt, erklärt durch die letzte Nacht, freie Folgetage (Fr/Sa) und die Hebel des Abends (gedämpfte Regression, `fcFit`). Ein Hebel zählt erst ab 6 Tagen mit und 6 ohne; bis dahin „lernt noch“.

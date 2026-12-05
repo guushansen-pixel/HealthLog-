@@ -855,6 +855,7 @@ const ACT = {
   tpl(i) { const t = db.settings.vorlagen[+i]; if (t) mut(d => d.mahlzeiten.push({ zeit: nowHM(), was: t.was, protein_g: t.g })); },
   meal(i) { mealDialog(+i); },
   newmeal() { mealDialog(-1); },
+  photo() { photoDialog(); },
   stress(v) { mut(d => toggle(d, 'stress_n', +v)); },
   energie(v) { mut(d => toggle(d, 'energie_n', +v)); },
   me(v) { mut(d => toggle(d, 'me_time_min', +v)); },
@@ -941,6 +942,152 @@ function mealDialog(i) {
   });
 }
 
+// ---------------------------------------------------------------- Essensfoto (seit v1.9)
+// Gemini Nano (auf dem Handy, HlAi.java) erkennt nur Lebensmittel und schätzt Mengen.
+// Das Protein rechnet HealthLog selbst aus FOODS (g Protein je 100 g, übliche
+// Zubereitung). Nichts wird eingetragen, bevor Daniel bestätigt. Foto wird nicht gespeichert.
+// [Name, Protein/100 g, Standardmenge g, Suchwörter (gefaltet, auch englisch)]
+const FOODS = [
+  ['Hähnchen', 27, 150, 'haehnchen hahnchen huhn chicken gefluegel'], ['Hähnchenbrust', 31, 150, 'haehnchenbrust hahnchenbrust huehnerbrust huhnerbrust chicken breast'],
+  ['Putenbrust', 29, 150, 'pute puten truthahn turkey'], ['Rindfleisch / Steak', 26, 180, 'rind steak beef rinder'], ['Hackfleisch', 24, 125, 'hack hackfleisch minced ground meat bolognese frikadelle'],
+  ['Schweinefleisch', 25, 150, 'schwein schnitzel kotelett pork'], ['Kochschinken', 20, 50, 'schinken ham'], ['Salami / Wurst', 20, 40, 'salami wurst bratwurst wuerstchen sausage'],
+  ['Lachs', 23, 125, 'lachs salmon'], ['Thunfisch', 24, 100, 'thunfisch tuna'], ['Fisch', 20, 150, 'fisch kabeljau seelachs forelle fish cod'],
+  ['Garnelen', 22, 100, 'garnelen shrimps shrimp prawns krabben'], ['Ei', 13, 60, 'ei eier egg eggs spiegelei omelett'], ['Rührei', 11, 120, 'ruehrei ruhrei scrambled'],
+  ['Tofu', 13, 150, 'tofu'], ['Tempeh', 19, 100, 'tempeh'], ['Seitan', 25, 100, 'seitan'],
+  ['Linsen (gekocht)', 9, 150, 'linsen dal lentils'], ['Kichererbsen (gekocht)', 8, 150, 'kichererbsen chickpeas falafel'], ['Bohnen (gekocht)', 8, 150, 'bohnen kidney beans'],
+  ['Edamame', 11, 100, 'edamame sojabohnen'], ['Erbsen', 5, 80, 'erbsen peas'],
+  ['Magerquark', 12, 250, 'quark magerquark'], ['Skyr', 11, 150, 'skyr'], ['Griechischer Joghurt', 8, 150, 'griechisch greek'], ['Joghurt', 4, 150, 'joghurt jogurt yogurt yoghurt'],
+  ['Milch', 3.4, 200, 'milch milk'], ['Hüttenkäse', 12, 200, 'huettenkaese hutenkase cottage'], ['Käse', 25, 30, 'kaese kase gouda emmentaler cheese cheddar'],
+  ['Mozzarella', 18, 60, 'mozzarella'], ['Feta', 17, 50, 'feta schafskaese'], ['Parmesan', 35, 15, 'parmesan'], ['Frischkäse', 7, 30, 'frischkaese cream cheese'],
+  ['Proteinpulver (Shake)', 80, 30, 'whey protein shake eiweiss pulver'], ['Proteinriegel', 33, 50, 'proteinriegel protein bar riegel'],
+  ['Haferflocken', 13, 60, 'hafer haferflocken oats oatmeal porridge'], ['Müsli', 10, 60, 'muesli musli granola cereal'],
+  ['Brot', 8, 60, 'brot bread vollkorn'], ['Brötchen', 9, 60, 'broetchen brotchen semmel roll bun'], ['Toast', 8, 30, 'toast'],
+  ['Nudeln (gekocht)', 5, 250, 'nudeln pasta spaghetti penne noodles'], ['Reis (gekocht)', 3, 200, 'reis rice'], ['Kartoffeln', 2, 200, 'kartoffel kartoffeln potato potatoes'],
+  ['Pommes', 3.4, 150, 'pommes fries'], ['Quinoa (gekocht)', 4.4, 150, 'quinoa'], ['Couscous (gekocht)', 3.8, 150, 'couscous bulgur'],
+  ['Pizza', 11, 300, 'pizza'], ['Döner', 15, 350, 'doener doner kebab doener'], ['Burger', 13, 250, 'burger hamburger'], ['Wrap', 9, 250, 'wrap burrito tortilla'],
+  ['Brokkoli', 3, 150, 'brokkoli broccoli'], ['Spinat', 3, 100, 'spinat spinach'], ['Pilze', 3, 100, 'pilze champignons mushroom'], ['Gemüse', 2, 150, 'gemuese gemuse vegetables zucchini karotten moehren paprika'],
+  ['Salat', 1.5, 100, 'salat salad blattsalat'], ['Tomaten', 1, 100, 'tomate tomaten tomato'], ['Gurke', 0.6, 100, 'gurke cucumber'], ['Avocado', 2, 80, 'avocado guacamole'],
+  ['Obst', 0.8, 150, 'obst frucht fruit apfel banane beeren orange'], ['Nüsse', 20, 30, 'nuesse nusse nuts walnuss cashew'], ['Mandeln', 21, 30, 'mandeln almonds'],
+  ['Erdnussbutter', 25, 20, 'erdnussbutter peanut butter'], ['Erdnüsse', 26, 30, 'erdnuesse erdnusse peanuts'], ['Chiasamen', 17, 15, 'chia samen seeds'],
+  ['Hummus', 8, 60, 'hummus'], ['Soße', 1, 50, 'sosse sauce dressing'], ['Suppe', 3, 300, 'suppe soup eintopf'],
+  ['Kuchen / Gebäck', 6, 100, 'kuchen gebaeck croissant cake pastry'], ['Schokolade', 7, 25, 'schokolade chocolate'],
+];
+function foldTxt(s) { return String(s || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+/** Bestes FOODS-Element zu einem erkannten Namen (meiste passende Suchwort-Buchstaben) oder null. */
+function foodMatch(name) {
+  const n = ' ' + foldTxt(name) + ' ';
+  let best = null, top = 0;
+  FOODS.forEach((f, i) => {
+    let sc = 0;   // Summe der passenden Suchwortlaengen: "chicken breast" -> Haehnchenbrust vor Haehnchen
+    f[3].split(' ').forEach(w => { if (w.length >= 3 && (n.includes(' ' + w) || (w.length >= 4 && n.includes(w)))) sc += w.length; });
+    if (sc > top) { best = i; top = sc; }
+  });
+  return best;
+}
+/** Nano-Antwort lesen: [{name, g}] aus JSON (auch mit Text drumherum) oder Zeilen „Name, 150 g“. */
+function parseNanoFoods(text) {
+  const t = String(text || '');
+  const m = t.match(/\[[\s\S]*\]/);
+  if (m) {
+    try {
+      const a = JSON.parse(m[0]);
+      if (Array.isArray(a)) return a.map(x => ({ name: String(x.name || x.lebensmittel || x.food || '').trim(), g: Math.round(+String(x.g || x.gramm || x.menge || x.grams || 0).replace(',', '.')) || 0 })).filter(x => x.name).slice(0, 8);
+    } catch (e) { /* Zeilen versuchen */ }
+  }
+  return t.split('\n').map(l => l.match(/^[\s*\-•\d.)]*([^:,–\-(]+?)[\s:,–\-(]+(?:ca\.?\s*)?(\d+)\s*g\b/i)).filter(Boolean).map(x => ({ name: x[1].trim(), g: +x[2] })).slice(0, 8);
+}
+/** Zeilen für den Dialog: {name, food (Index|null), g}. Unbekannte Mengen = Standardmenge. */
+function photoRows(found) {
+  return found.map(x => { const i = foodMatch(x.name); return { name: x.name, food: i, g: x.g > 0 && x.g < 2000 ? x.g : (i != null ? FOODS[i][2] : 100) }; });
+}
+const rowProtein = r => r.food == null ? 0 : FOODS[r.food][1] * r.g / 100;
+/** Passt eine Vorlage? Ein Wort des Vorlagennamens (≥ 4 Buchstaben) steckt in einem erkannten Namen. */
+function photoTemplate(rows, vorlagen) {
+  const names = rows.map(r => foldTxt(r.name) + ' ' + (r.food != null ? foldTxt(FOODS[r.food][0]) : '')).join(' ');
+  let best = null, score = 0;
+  (vorlagen || []).forEach((t, i) => {
+    const ws = foldTxt(t.was).split(' ').filter(w => w.length >= 4 && !/^\d/.test(w));
+    const sc = ws.filter(w => names.includes(w)).length;
+    if (sc > score) { best = i; score = sc; }
+  });
+  return best;
+}
+const NANO_FOOD_PROMPT = 'Auf dem Foto ist eine Mahlzeit. Nenne jedes erkennbare Lebensmittel mit geschätzter Menge in Gramm, so wie sie auf dem Teller liegt. ' +
+  'Antworte nur mit JSON, ohne Erklärung, deutsche Namen, zum Beispiel: [{"name":"Hähnchenbrust","g":150},{"name":"Reis","g":200}]';
+const HlNano = {
+  seq: 0, wait: new Map(),
+  status() { if (window.HL_FAKE_NANO !== undefined) return 'bereit'; return NATIVE && NATIVE.aiStatus ? NATIVE.aiStatus() : 'nicht verfügbar'; },
+  prompt(text, b64) {
+    if (window.HL_FAKE_NANO !== undefined) return new Promise(res => setTimeout(() => res(window.HL_FAKE_NANO), 300));
+    return new Promise((res, rej) => {
+      const id = ++HlNano.seq; HlNano.wait.set(id, { res, rej });
+      NATIVE.aiPrompt(id, text, b64 || '');
+      setTimeout(() => { if (HlNano.wait.has(id)) { HlNano.wait.delete(id); rej(new Error('Zeitüberschreitung')); } }, 90000);
+    });
+  },
+};
+window.hlAi = (id, ok, text) => { const w = HlNano.wait.get(id); if (!w) return; HlNano.wait.delete(id); ok ? w.res(text) : w.rej(new Error(text)); };
+window.hlAiStatus = () => { const st = $('ph-st'); if (st) st.textContent = nanoLabel(); };
+function nanoLabel() { const s = HlNano.status(); return s === 'bereit' ? '' : 'Gemini Nano: ' + s + (s === 'herunterladbar' ? ' – unten laden.' : '. Lebensmittel kannst du auch von Hand wählen.'); }
+let photoState = null;   // {img, rows, busy, err}
+window.hlPhoto = (ok, err) => {
+  if (!photoState) return;
+  if (!ok) { photoState.busy = false; photoState.err = err || ''; photoDraw(); return; }
+  const b64 = window.HL_FAKE_PHOTO || (NATIVE && NATIVE.takePhoto ? NATIVE.takePhoto() : '');
+  if (!b64) { photoState.busy = false; photoState.err = 'Kein Bild bekommen'; photoDraw(); return; }
+  photoState.img = b64; photoState.busy = 'nano'; photoState.err = ''; photoDraw();
+  HlNano.prompt(NANO_FOOD_PROMPT, b64).then(t => {
+    const rows = photoRows(parseNanoFoods(t));
+    photoState.busy = false;
+    if (!rows.length) photoState.err = 'Nano hat nichts erkannt. Lebensmittel unten von Hand wählen.';
+    photoState.rows = photoState.rows.concat(rows); photoDraw();
+  }).catch(e => { photoState.busy = false; photoState.err = 'Nano: ' + (e.message || e); photoDraw(); });
+};
+function photoDialog() {
+  photoState = { img: '', rows: [], busy: false, err: '' };
+  openModal('<div id="ph" style="max-height:82vh;overflow-y:auto;overflow-x:hidden;padding-right:6px"></div>', () => photoDraw());
+}
+function photoDraw() {
+  const box = $('ph'); if (!box || !photoState) return;
+  const st = photoState, tot = st.rows.reduce((s, r) => s + rowProtein(r), 0), ti = photoTemplate(st.rows, db.settings.vorlagen), tpl = ti != null ? db.settings.vorlagen[ti] : null;
+  let h = '<h3>Mahlzeit per Foto</h3><div class="muted small" id="ph-st">' + esc(nanoLabel()) + '</div>';
+  if (HlNano.status() === 'herunterladbar') h += '<button class="block ghost small" id="ph-dl">Gemini Nano laden (einmalig, über Android)</button>';
+  h += '<div class="row" style="margin-top:8px"><button class="grow" id="ph-cam">📷 Foto machen</button><button class="grow ghost" id="ph-gal">Aus Galerie</button></div>';
+  if (st.img) h += '<img src="data:image/jpeg;base64,' + st.img + '" style="width:100%;max-height:180px;object-fit:cover;border-radius:10px;margin-top:8px">';
+  if (st.busy === 'nano') h += '<div class="small acc" style="margin-top:8px">Nano schaut sich den Teller an … (einige Sekunden)</div>';
+  else if (st.busy) h += '<div class="small muted" style="margin-top:8px">Warte auf das Foto …</div>';
+  if (st.err) h += '<div class="small bad" style="margin-top:8px">' + esc(st.err) + '</div>';
+  if (tpl) h += '<button class="block" id="ph-tpl">Deine Vorlage: ' + esc(tpl.was) + ' · ' + tpl.g + ' g</button>';
+  h += st.rows.map((r, i) => '<div class="item" style="display:block"><div class="row"><select data-food="' + i + '" class="grow" style="width:auto">' +
+    (r.food == null ? '<option value="">? ' + esc(r.name) + ' – bitte wählen</option>' : '') +
+    FOODS.map((f, j) => '<option value="' + j + '"' + (j === r.food ? ' selected' : '') + '>' + esc(f[0]) + '</option>').join('') + '</select>' +
+    '<button class="ghost small" data-del="' + i + '">✕</button></div>' +
+    '<div class="row" style="margin-top:6px"><button class="small" data-g="' + i + ',-25">−</button><b style="min-width:70px;text-align:center">' + r.g + ' g</b><button class="small" data-g="' + i + ',25">+</button>' +
+    '<span class="grow muted small" style="text-align:right">' + (r.food == null ? '' : FOODS[r.food][1].toString().replace('.', ',') + ' g/100 g → ') + '<b>' + Math.round(rowProtein(r)) + ' g</b></span></div>' +
+    (r.food != null && foldTxt(r.name) !== foldTxt(FOODS[r.food][0]) ? '<div class="muted small">erkannt: ' + esc(r.name) + '</div>' : '') + '</div>').join('');
+  h += '<button class="block ghost small" id="ph-add">+ Lebensmittel von Hand</button>';
+  if (st.rows.length) h += '<div class="row" style="margin-top:10px"><span class="grow">Zusammen</span><span class="big">' + Math.round(tot) + ' g</span></div>' +
+    '<div class="muted small">Grobe Schätzung (etwa ±25 %): Mengen nach Augenmaß, Protein aus der eingebauten Tabelle.</div>';
+  h += '<div class="btns"><button class="ghost" id="ph-x">Abbrechen</button><button class="primary" id="ph-ok"' + (st.rows.some(r => r.food != null) ? '' : ' disabled') + '>Eintragen</button></div>';
+  box.innerHTML = h;
+  const q = s => box.querySelector(s);
+  q('#ph-x').onclick = () => { photoState = null; closeModal(); };
+  const pick = cam => { st.busy = true; st.err = ''; photoDraw(); if (NATIVE && NATIVE.photoPick) NATIVE.photoPick(cam); else if (window.HL_FAKE_PHOTO) window.hlPhoto(true, ''); else window.hlPhoto(false, 'Geht nur in der App auf dem Handy'); };
+  q('#ph-cam').onclick = () => pick(true); q('#ph-gal').onclick = () => pick(false);
+  if (q('#ph-dl')) q('#ph-dl').onclick = () => { NATIVE.aiDownload(); st.err = 'Nano wird geladen. Das kann einige Minuten dauern.'; photoDraw(); };
+  if (q('#ph-tpl')) q('#ph-tpl').onclick = () => { photoState = null; closeModal(); mut(d => d.mahlzeiten.push({ zeit: nowHM(), was: tpl.was, protein_g: tpl.g })); };
+  q('#ph-add').onclick = () => { st.rows.push({ name: '', food: null, g: 100 }); photoDraw(); };
+  box.querySelectorAll('[data-food]').forEach(s => s.onchange = () => { const r = st.rows[+s.dataset.food], f = s.value === '' ? null : +s.value; if (r.food == null && f != null && !r.name) r.g = FOODS[f][2]; r.food = f; if (!r.name && f != null) r.name = FOODS[f][0]; photoDraw(); });
+  box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { st.rows.splice(+b.dataset.del, 1); photoDraw(); });
+  box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const [i, d] = b.dataset.g.split(',').map(Number), r = st.rows[i]; r.g = Math.max(10, r.g + (r.g <= 50 ? d / 5 : d)); photoDraw(); });
+  q('#ph-ok').onclick = () => {
+    const rows = st.rows.filter(r => r.food != null); if (!rows.length) return;
+    const was = rows.map(r => FOODS[r.food][0].replace(/ \(.*\)$/, '') + ' ' + r.g + ' g').join(', '), g = Math.round(rows.reduce((s, r) => s + rowProtein(r), 0));
+    photoState = null; closeModal();
+    mut(d => d.mahlzeiten.push({ zeit: nowHM(), was: (st.img ? '📷 ' : '') + was, protein_g: g }));
+  };
+}
+
 // ---------------------------------------------------------------- Backup
 function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps, routines: db.routines, oura: db.oura.days, forecasts: db.fc }); }
 function importText(text) {
@@ -1009,7 +1156,7 @@ VIEWS.home = () => {
   h += '<div class="card"><h2>Protein</h2><div class="row"><div class="big grow">' + Math.round(sum) + ' g</div><div class="muted small">Untergrenze ' + s.ziel + ' g' +
     (sum >= s.ziel ? ' <span class="good">erreicht ✓</span>' : ', noch ' + Math.round(s.ziel - sum)) + '</div></div>' +
     '<div class="bar"><i style="width:' + Math.min(100, sum / s.ziel * 100) + '%"></i></div>' +
-    '<div class="chips">' + s.vorlagen.map((t, i) => chip(t.was + ' · ' + t.g, '', 'tpl', i)).join('') + chip('+ Eigene', '', 'newmeal', '') + '</div>' +
+    '<div class="chips">' + s.vorlagen.map((t, i) => chip(t.was + ' · ' + t.g, '', 'tpl', i)).join('') + chip('📷 Foto', '', 'photo', '') + chip('+ Eigene', '', 'newmeal', '') + '</div>' +
     meals.map((m, i) => ({ m, i })).sort((a, b) => a.m.zeit < b.m.zeit ? -1 : 1).map(x =>
       '<div class="item" data-a="meal" data-v="' + x.i + '"><span class="muted">' + esc(x.m.zeit) + '</span><div class="grow">' + esc(x.m.was) + '</div><b>' + (+x.m.protein_g) + ' g</b></div>').join('') + '</div>';
 
@@ -1114,7 +1261,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() +
-    '<div class="muted small">HealthLog v1.8 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v1.9 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -1543,6 +1690,18 @@ function hlTests() {
     t('Prognose: Morgen-Abgleich und Tagesbericht', ck.length === 2 && ck[0].ok === false && ck[1].ok === true &&
       rt.startsWith('PROGNOSE') && rt.includes('HRV gesagt 41, gemessen 48 ms (außerhalb)') && rt.includes('Prognose für So 06.12.: HRV 43 ms (39–47)'), rt);
     db.fc = svF; db.oura.days = svO;
+  }
+  { // Essensfoto (1.9)
+    const p1 = parseNanoFoods('Hier ist die Liste:\n[{"name":"Hähnchenbrust","g":150},{"name":"Basmatireis","g":"200"},{"name":"Brokkoli","g":0}]');
+    t('Foto: Nano-JSON mit Text drumherum', p1.length === 3 && p1[0].g === 150 && p1[1].g === 200 && p1[2].g === 0, JSON.stringify(p1));
+    const p2 = parseNanoFoods('- Lachs: ca. 120 g\n- Kartoffeln, 200 g\n* Salat – 80 g');
+    t('Foto: Zeilen statt JSON', p2.length === 3 && p2[0].name === 'Lachs' && p2[1].g === 200 && p2[2].name === 'Salat', JSON.stringify(p2));
+    const nm = n => { const i = foodMatch(n); return i == null ? null : FOODS[i][0]; };
+    t('Foto: Lebensmittel zuordnen', nm('Hähnchenbrust') === 'Hähnchenbrust' && nm('Basmatireis') === 'Reis (gekocht)' && nm('Griechischer Joghurt') === 'Griechischer Joghurt' && nm('grilled chicken') === 'Hähnchen' && nm('chicken breast') === 'Hähnchenbrust' && nm('Spiegelei') === 'Ei' && nm('Kaffee') === null && nm('Magerquark mit Beeren') === 'Magerquark',
+      [nm('Basmatireis'), nm('grilled chicken'), nm('Spiegelei'), nm('Magerquark mit Beeren')].join());
+    const rows = photoRows(p1);
+    t('Foto: Protein aus der Tabelle, fehlende Menge = Standard', Math.round(rowProtein(rows[0])) === 47 && Math.round(rowProtein(rows[1])) === 6 && rows[2].g === 150 && Math.round(rows.reduce((a, x) => a + rowProtein(x), 0)) === 57, rows.map(x => [x.g, rowProtein(x)]).join(' | '));
+    t('Foto: Vorlage erkennen', photoTemplate(photoRows([{ name: 'Skyr', g: 200 }, { name: 'Beeren', g: 50 }]), [{ was: 'Döner', g: 40 }, { was: 'Skyr-Bowl', g: 83 }]) === 1 && photoTemplate(rows, [{ was: 'Skyr-Bowl', g: 83 }]) === null);
   }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
