@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0 (code 16) – 2026-12-05
+
+- **Studienlabor** (unter „Was hilft?“): eine Frage wie „Hilft Magnesium abends meiner HRV?“ als echte kleine Studie. Der Zufall legt je zwei Tage einen Ja- und einen Nein-Tag fest (14, 20 oder 28 Tage); die Startseite zeigt jeden Morgen „Heute: JA“ oder „NEIN“, abhaken mit „wie geplant“ / „nicht geklappt“. Auswertung je Paar: Unterschied, 95-%-Bereich und Zufallstest (Vorzeichen-Permutation), dazu ein Urteil in Worten (hilft / schadet / kaum Wirkung / unklar). Beim Start zeigt die App, ab welchem Unterschied die Studie ihn findet (aus den eigenen Schwankungen). „Für Claude kopieren“ liefert den Block STUDIE mit JSON.
+
 ## 1.9 (code 15) – 2026-12-05
 
 - **Protein per Essensfoto:** Protein-Karte → „📷 Foto“ → Kamera oder Galerie. Gemini Nano (auf dem Handy, ML Kit GenAI wie in Fundus) nennt die Lebensmittel mit geschätzter Menge; das Protein rechnet HealthLog selbst aus der eingebauten Tabelle `FOODS` (rund 75 Lebensmittel, g Protein je 100 g). Jede Zeile lässt sich umstellen (Auswahl, −/+), unbekannte Lebensmittel wählst du aus der Tabelle, „+ Lebensmittel von Hand“ geht auch ohne Foto. Erkennt HealthLog eine deiner Vorlagen (z. B. Skyr → Skyr-Bowl), bietet es sie an. Eingetragen wird erst nach „Eintragen“.

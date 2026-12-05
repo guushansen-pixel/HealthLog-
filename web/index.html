@@ -795,7 +795,7 @@ function publishHistorySoon() {
   clearTimeout(histT);
   histT = setTimeout(() => { try { archiveInbox(); NATIVE.publishHistory(historyJson(inboxFor)); } catch (e) { /* naechstes Mal */ } }, 1500);
 }
-function activeExp() { return db.exps.find(e => !e.closed && addDays(e.start, e.days - 1) >= today() && e.start <= today()) || null; }
+function activeExp() { return db.exps.find(e => !e.study && !e.closed && addDays(e.start, e.days - 1) >= today() && e.start <= today()) || null; }
 function expHomeCard() {
   const e = activeExp(); if (!e) return '';
   const st = expStats(e, rowsAll(db.days, db.metrics, db.settings.ziel));
@@ -822,6 +822,136 @@ function expDialog(pre) {
       db.exps.unshift({ id: Date.now(), name, days, ziel: m.querySelector('#x-ziel').value.trim(), start: today() });
       saveExps(); closeModal(); render('insights');
     };
+  });
+}
+
+// ---------------------------------------------------------------- Studienlabor (seit 2.0)
+// Eine Frage, eine Messgroesse, der Zufall entscheidet je Tag. Je zwei Tage bilden ein Paar mit
+// einem Ja- und einem Nein-Tag in zufaelliger Reihenfolge (gepaarte N-of-1-Studie). So gleichen
+// sich gute und schlechte Wochen aus. Auswertung: Unterschied je Paar, 95-%-Bereich (t-Verteilung)
+// und ein Zufallstest (Vorzeichen-Permutation: Wie oft waere so ein Unterschied reiner Zufall?).
+// Studien liegen in db.exps mit study: true, damit sie im Backup und Export mitreisen.
+const ST_DAYS = [14, 20, 28], ST_MIN_PAIRS = 5;
+const T95 = [0, 12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23, 2.20, 2.18, 2.16, 2.14];
+function stRng(seed) {
+  let s = (seed >>> 0) || 1;
+  return () => { s = s + 0x6D2B79F5 | 0; let x = Math.imul(s ^ s >>> 15, 1 | s); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; };
+}
+/** Plan: je Paar [ja, nein] oder [nein, ja], fest aus dem Startwert. */
+function stPlan(days, seed) { const r = stRng(seed), p = []; for (let i = 0; i < days / 2; i++) p.push(...(r() < 0.5 ? [true, false] : [false, true])); return p; }
+function activeStudy() { return db.exps.find(e => e.study && !e.closed && e.start <= today() && addDays(e.start, e.days - 1) >= today()) || null; }
+function stDayIdx(e, dt) { return Math.round((new Date(dt + 'T12:00') - new Date(e.start + 'T12:00')) / 864e5); }
+function stToday(e, dt) { const i = stDayIdx(e, dt); return i >= 0 && i < e.days ? e.plan[i] : null; }
+const stOut = e => OUTCOMES.find(o => o[0] === e.out);
+/** Streuung der Messgroesse in der Vorgeschichte: von Tag zu Tag (sdDay) und zwischen Nachbartagen (sdPair). */
+function stHist(rows, o, before) {
+  const ds = Object.keys(rows).filter(dt => (!before || dt < before) && typeof rows[dt][o[0]] === 'number').sort().slice(-120);
+  const v = ds.map(dt => rows[dt][o[0]]), pd = [];
+  for (let i = 1; i < ds.length; i++) if (addDays(ds[i - 1], 1) === ds[i]) pd.push(v[i] - v[i - 1]);
+  return { n: v.length, sdDay: v.length >= 7 ? sd(v) : null, sdPair: pd.length >= 6 ? sd(pd) : null };
+}
+/** Ab welchem Unterschied die Studie ihn wahrscheinlich findet (80 % Trefferchance, 5 % Irrtum). */
+function stMde(sdPair, pairs) { return sdPair && pairs ? 2.8 * sdPair / Math.sqrt(pairs) : null; }
+function stStats(e, rows) {
+  const o = stOut(e); if (!o) return null;
+  const val = dt => { const r = rows[o[3] ? addDays(dt, o[3]) : dt]; return r && typeof r[o[0]] === 'number' ? r[o[0]] : null; };
+  const log = e.log || {}, diffs = [], yes = [], no = [];
+  let pairsDone = 0, skipped = 0;
+  for (let p = 0; p < e.days / 2; p++) {
+    const d1 = addDays(e.start, 2 * p), d2 = addDays(e.start, 2 * p + 1);
+    if (d2 >= today() || (e.closed && d2 > e.closed)) break;   // Paar zaehlt erst, wenn sein zweiter Tag vorbei ist
+    pairsDone++;
+    const v1 = val(d1), v2 = val(d2);
+    if (v1 == null || v2 == null || log[d1] === false || log[d2] === false) { skipped++; continue; }
+    const vy = e.plan[2 * p] ? v1 : v2, vn = e.plan[2 * p] ? v2 : v1;
+    diffs.push(vy - vn); yes.push(vy); no.push(vn);
+  }
+  const n = diffs.length, res = { o, n, pairsDone, pairsTotal: e.days / 2, skipped, yes: n ? mean(yes) : null, no: n ? mean(no) : null, diff: null, lo: null, hi: null, p: null };
+  if (n < 2) return res;
+  const m = mean(diffs), se = sd(diffs) / Math.sqrt(n), tq = T95[Math.min(n - 1, T95.length - 1)] || 1.96;
+  res.diff = m; res.lo = m - tq * se; res.hi = m + tq * se;
+  // Vorzeichen-Permutation: exakt bis 14 Paare, sonst 20000 Zufallsziehungen
+  const ad = diffs.map(Math.abs), obs = Math.abs(m) - 1e-9;
+  let hit = 0, tot = 0;
+  const one = flip => { let s = 0; for (let i = 0; i < n; i++) s += flip(i) ? -ad[i] : ad[i]; tot++; if (Math.abs(s / n) >= obs) hit++; };
+  if (n <= 14) for (let mask = 0; mask < 1 << n; mask++) one(i => mask >> i & 1);
+  else { const r = stRng(e.id + 7); for (let k = 0; k < 20000; k++) one(() => r() < 0.5); }
+  res.p = hit / tot;
+  return res;
+}
+/** Urteil in Worten. "kaum": der ganze 95-%-Bereich liegt unter einem bedeutsamen Unterschied (0,3 x Tagesschwankung). */
+function stVerdict(e, st) {
+  if (!st || st.n < ST_MIN_PAIRS) return { k: 'wenig', t: 'Noch zu wenige vollständige Paare (' + (st ? st.n : 0) + ' von mindestens ' + ST_MIN_PAIRS + ')' };
+  if (st.p < 0.05) return Math.sign(st.diff) === st.o[2] ? { k: 'hilft', t: 'Hilft dir wahrscheinlich' } : { k: 'schadet', t: 'Schadet dir wahrscheinlich' };
+  const small = e.sdDay ? 0.3 * e.sdDay : 0;
+  if (small && Math.max(Math.abs(st.lo), Math.abs(st.hi)) < small) return { k: 'kaum', t: 'Kaum Wirkung bei dir' };
+  return { k: 'unklar', t: 'Noch unklar – kein klarer Unterschied' };
+}
+const fP = p => p == null ? '–' : p < 0.001 ? '< 0.001' : String(Math.round(p * 1000) / 1000);
+const fS = v => v == null ? '–' : (v > 0 ? '+' : '') + f1(v);
+function stText(e, st) {
+  const v = stVerdict(e, st), o = st.o, u = o[4];
+  const L = ['STUDIE ' + e.name, 'Frage: Wirkt „' + e.name + '“ auf ' + o[1] + (o[3] ? ' (Morgen danach)' : '') + '?',
+    'Design: zufällige Ja-/Nein-Tage in Paaren, ' + e.days + ' Tage ab ' + e.start + '. ' + st.pairsDone + ' von ' + st.pairsTotal + ' Paaren vorbei, ' + st.n + ' ausgewertet' + (st.skipped ? ' (' + st.skipped + ' ohne Messwert oder nicht eingehalten)' : '') + '.',
+    'Ja-Tage: ' + f1(st.yes) + u + ' · Nein-Tage: ' + f1(st.no) + u + ' · Unterschied: ' + fS(st.diff) + u + ' (95-%-Bereich ' + fS(st.lo) + ' bis ' + fS(st.hi) + ') · Zufallstest p = ' + fP(st.p),
+    'Ergebnis: ' + v.t];
+  const j = { name: e.name, messgroesse: o[0], start: e.start, tage: e.days, paare: st.n, ja: st.yes == null ? null : +f1(st.yes), nein: st.no == null ? null : +f1(st.no),
+    unterschied: st.diff == null ? null : +f1(st.diff), bereich: st.lo == null ? null : [+f1(st.lo), +f1(st.hi)], p: st.p == null ? null : Math.round(st.p * 1000) / 1000, urteil: v.k };
+  return L.join('\n') + '\n\nSTUDIE-JSON-START\n' + JSON.stringify(j) + '\nSTUDIE-JSON-ENDE';
+}
+function stHomeCard() {
+  const e = activeStudy(); if (!e) return '';
+  const t = stToday(e, today()), k = (e.log || {})[today()];
+  return '<div class="card"><h2>Studie · Tag ' + (stDayIdx(e, today()) + 1) + ' von ' + e.days + '</h2><div><b>' + esc(e.name) + '</b></div>' +
+    '<div class="big" style="margin:6px 0">Heute: ' + (t ? '<span class="good">JA</span>' : '<span class="bad">NEIN</span>') + '</div>' +
+    '<div class="muted small">' + (t ? 'Heute machen.' : 'Heute bewusst weglassen.') + ' Der Zufall entscheidet jeden Tag neu – so zeigt sich, was wirklich wirkt.</div>' +
+    '<div class="chips">' + chip('✓ wie geplant', k === true ? 'on' : '', 'stlog', '1') + chip('✗ nicht geklappt', k === false ? 'no' : '', 'stlog', '0') + '</div></div>';
+}
+function stBlock(e, open, rows) {
+  const st = stStats(e, rows); if (!st) return '';
+  const v = stVerdict(e, st), u = st.o[4], cls = { hilft: 'good', schadet: 'bad' }[v.k] || 'muted';
+  return '<div class="item" style="display:block"><div class="row"><b class="grow">' + esc(e.name) + '</b><span class="muted small">' + esc(e.start) + ' · ' + e.days + ' Tage</span></div>' +
+    '<div class="muted small">Messgröße: ' + esc(st.o[1]) + (st.o[3] ? ' (Morgen danach)' : '') + ' · ' + st.n + ' von ' + st.pairsTotal + ' Paaren ausgewertet' + (st.skipped ? ', ' + st.skipped + ' übersprungen' : '') + '</div>' +
+    (st.n ? '<div class="small" style="margin-top:4px">Ja-Tage ' + f1(st.yes) + esc(u) + ' · Nein-Tage ' + f1(st.no) + esc(u) + (st.diff != null ? ' · Unterschied <b>' + fS(st.diff) + esc(u) + '</b> (' + fS(st.lo) + ' bis ' + fS(st.hi) + ')' : '') + '</div>' : '') +
+    '<div class="' + cls + '" style="margin-top:4px"><b>' + (open && v.k !== 'wenig' ? 'Zwischenstand: ' : '') + esc(v.t) + '</b>' + (st.p != null && st.n >= ST_MIN_PAIRS ? ' <span class="muted small">(Zufallstest p = ' + fP(st.p) + ')</span>' : '') + '</div>' +
+    '<div class="row" style="margin-top:8px"><button class="grow" data-a="stcopy" data-v="' + e.id + '">Für Claude kopieren</button>' + (open ? '<button class="ghost" data-a="stend" data-v="' + e.id + '">Beenden</button>' : '') + '</div></div>';
+}
+function stInsightsCard(rows) {
+  const a = activeStudy(), past = db.exps.filter(e => e.study && e !== a).slice(0, 5);
+  let h = '<div class="card"><h2>Studienlabor</h2>';
+  if (a) h += stBlock(a, true, rows);
+  else h += '<div class="muted small">Prüft eine Frage wie „Hilft mir Magnesium abends für die HRV?“ wie eine echte Studie: Der Zufall legt fest, an welchen Tagen du es machst und an welchen nicht. Am Ende steht, ob der Unterschied echt ist oder Zufall sein kann.</div>';
+  h += '<button class="block' + (a ? ' ghost' : ' primary') + '" data-a="stnew">' + (a ? 'Andere Studie starten' : 'Studie starten') + '</button>';
+  if (past.length) h += '<details><summary>Frühere Studien (' + past.length + ')</summary>' + past.map(e => stBlock(e, false, rows)).join('') + '</details>';
+  return h + '</div>';
+}
+function stDialog() {
+  const rows = rowsAll(db.days, db.metrics, db.settings.ziel);
+  const avail = OUTCOMES.filter(o => stHist(rows, o).n >= 7);
+  if (!avail.length) { openModal('<h3>Studie starten</h3><div class="muted small">Dafür braucht HealthLog erst eine Messgröße mit mindestens einer Woche Werten – zum Beispiel Oura (HRV, Schlaf) oder Energie.</div><div class="btns"><button class="primary" id="s-x">OK</button></div>', m => { m.querySelector('#s-x').onclick = closeModal; }); return; }
+  let out = (avail.find(o => o[0] === 'hrv') || avail[0])[0], days = 28;
+  openModal('<h3>Neue Studie</h3><div class="muted small">Eine Sache, die du an einem Tag machen oder lassen kannst und deren Wirkung bis zum nächsten Morgen sichtbar ist.</div>' +
+    '<label class="f">Was testest du?</label><input type="text" id="s-name" placeholder="z. B. Magnesium abends">' +
+    '<label class="f">Woran misst du es?</label><div class="chips" id="s-out">' + avail.map(o => '<button class="chip' + (o[0] === out ? ' on' : '') + '" data-o="' + o[0] + '">' + esc(o[1]) + '</button>').join('') + '</div>' +
+    '<label class="f">Wie lange?</label><div class="chips" id="s-days">' + ST_DAYS.map(n => '<button class="chip num' + (n === days ? ' on' : '') + '" data-d="' + n + '">' + n + ' Tage</button>').join('') + '</div>' +
+    '<div class="muted small" id="s-hint" style="margin-top:8px"></div>' +
+    '<div id="s-msg" class="small bad"></div><div class="btns"><button class="ghost" id="s-x">Abbrechen</button><button class="primary" id="s-ok">Ab heute starten</button></div>', m => {
+    const hint = () => {
+      const o = OUTCOMES.find(x => x[0] === out), hs = stHist(rows, o), mde = stMde(hs.sdPair || (hs.sdDay && hs.sdDay * Math.SQRT2), days / 2);
+      m.querySelector('#s-hint').innerHTML = 'Jeden Morgen zeigt die Startseite „Heute: JA“ oder „NEIN“. ' + (mde ? 'Mit ' + days + ' Tagen findet die Studie einen Unterschied ab etwa <b>±' + f1(mde) + esc(o[4]) + '</b> bei ' + esc(o[1]) + ' (aus deinen bisherigen Schwankungen).' : '');
+    };
+    m.querySelector('#s-out').onclick = ev => { const b = ev.target.closest('[data-o]'); if (!b) return; out = b.dataset.o; m.querySelectorAll('#s-out .chip').forEach(x => x.classList.toggle('on', x === b)); hint(); };
+    m.querySelector('#s-days').onclick = ev => { const b = ev.target.closest('[data-d]'); if (!b) return; days = +b.dataset.d; m.querySelectorAll('#s-days .chip').forEach(x => x.classList.toggle('on', x === b)); hint(); };
+    m.querySelector('#s-x').onclick = closeModal;
+    m.querySelector('#s-ok').onclick = () => {
+      const name = m.querySelector('#s-name').value.trim();
+      if (!name) { m.querySelector('#s-msg').textContent = 'Bitte kurz beschreiben, was du testest.'; return; }
+      const a = activeStudy(); if (a) a.closed = today();
+      const id = Date.now(), hs = stHist(rows, OUTCOMES.find(x => x[0] === out), today());
+      db.exps.unshift({ id, study: true, name: name.slice(0, 80), out, days, start: today(), plan: stPlan(days, id), log: {}, sdDay: hs.sdDay, sdPair: hs.sdPair });
+      saveExps(); closeModal(); render('insights');
+    };
+    hint();
   });
 }
 
@@ -892,6 +1022,14 @@ const ACT = {
   exp() { exportDialog(); }, imp() { importDialog(); },
   out(v) { insOut = v; render('insights'); },
   expnew() { expDialog(); },
+  stnew() { stDialog(); },
+  stlog(v) { const e = activeStudy(); if (!e) return; e.log = e.log || {}; const want = v === '1'; if (e.log[today()] === want) delete e.log[today()]; else e.log[today()] = want; saveExps(); render('home'); },
+  stend(v) { const e = db.exps.find(x => String(x.id) === v); if (e) { e.closed = today(); saveExps(); } render('insights'); },
+  stcopy(v, el) {
+    const e = db.exps.find(x => String(x.id) === v); if (!e) return;
+    const st = stStats(e, rowsAll(db.days, db.metrics, db.settings.ziel)); if (!st) return;
+    copyText(stText(e, st), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; });
+  },
   expend(v) { const e = db.exps.find(x => String(x.id) === v); if (e) { e.closed = today(); e.days = Math.max(1, Math.round((new Date(today() + 'T12:00') - new Date(e.start + 'T12:00')) / 864e5) + 1); saveExps(); } render('insights'); },
   expcopy(v, el) {
     const e = db.exps.find(x => String(x.id) === v); if (!e) return;
@@ -1160,7 +1298,7 @@ VIEWS.home = () => {
     meals.map((m, i) => ({ m, i })).sort((a, b) => a.m.zeit < b.m.zeit ? -1 : 1).map(x =>
       '<div class="item" data-a="meal" data-v="' + x.i + '"><span class="muted">' + esc(x.m.zeit) + '</span><div class="grow">' + esc(x.m.was) + '</div><b>' + (+x.m.protein_g) + ' g</b></div>').join('') + '</div>';
 
-  if (cur === today()) h += expHomeCard();
+  if (cur === today()) h += stHomeCard() + expHomeCard();
   h += '<div class="card"><h2>Heute geklappt? (tippen: ja → nein → offen)</h2><div class="chips">' +
     FLAGS.map(f => chip((d[f[0]] === true ? '✓ ' : d[f[0]] === false ? '✗ ' : '') + f[1], d[f[0]] === true ? 'on' : d[f[0]] === false ? 'no' : '', 'flag', f[0])).join('') + '</div>' +
     (FLAGS.some(f => f[2] && d[f[0]] === undefined) ? '<button class="block ghost small" data-a="allno">Alle offenen auf „nein“</button>' : '') + '</div>';
@@ -1215,9 +1353,10 @@ VIEWS.insights = () => {
   if (a) h += expBlock(a, true);
   else h += '<div class="muted small">Gerade läuft keins. Ein Experiment ist eine Sache, die du 1–4 Wochen bewusst tust – z. B. ein Vorschlag aus dem Wochencheck.</div>';
   h += '<button class="block' + (a ? ' ghost' : ' primary') + '" data-a="expnew">' + (a ? 'Anderes Experiment starten' : 'Experiment starten') + '</button>';
-  const past = db.exps.filter(e => e !== a).slice(0, 4);
+  const past = db.exps.filter(e => e !== a && !e.study).slice(0, 4);
   if (past.length) h += '<details><summary>Frühere (' + past.length + ')</summary>' + past.map(e => expBlock(e, false)).join('') + '</details>';
   h += '</div>';
+  h += stInsightsCard(rows);
   h += fcInsightsCard(rows);
   // Zusammenhaenge
   const avail = OUTCOMES.filter(o => dates.some(dt => typeof rows[dt][o[0]] === 'number'));
@@ -1261,7 +1400,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() +
-    '<div class="muted small">HealthLog v1.9 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.0 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -1702,6 +1841,31 @@ function hlTests() {
     const rows = photoRows(p1);
     t('Foto: Protein aus der Tabelle, fehlende Menge = Standard', Math.round(rowProtein(rows[0])) === 47 && Math.round(rowProtein(rows[1])) === 6 && rows[2].g === 150 && Math.round(rows.reduce((a, x) => a + rowProtein(x), 0)) === 57, rows.map(x => [x.g, rowProtein(x)]).join(' | '));
     t('Foto: Vorlage erkennen', photoTemplate(photoRows([{ name: 'Skyr', g: 200 }, { name: 'Beeren', g: 50 }]), [{ was: 'Döner', g: 40 }, { was: 'Skyr-Bowl', g: 83 }]) === 1 && photoTemplate(rows, [{ was: 'Skyr-Bowl', g: 83 }]) === null);
+  }
+  { // Studienlabor (2.0)
+    const near = (a, b, tol) => a != null && Math.abs(a - b) <= tol, pl = stPlan(28, 12345);
+    let pairsOk = true; for (let i = 0; i < 28; i += 2) if (pl[i] === pl[i + 1]) pairsOk = false;
+    t('Studie: Plan hat je Paar einen Ja- und einen Nein-Tag, fest pro Startwert', pl.length === 28 && pairsOk && JSON.stringify(stPlan(28, 12345)) === JSON.stringify(pl) && JSON.stringify(stPlan(28, 999)) !== JSON.stringify(pl) && pl.filter(Boolean).length === 14);
+    let sd0 = 7; const rnd = () => { sd0 = (sd0 * 16807) % 2147483647; return sd0 / 2147483647; };
+    const gauss = () => { let a = 0; for (let i = 0; i < 6; i++) a += rnd(); return (a - 3) * 1.41; };
+    const mk = (eff, noise) => {
+      const start = addDays(today(), -40), e = { id: 4242, study: true, name: 'Magnesium abends', out: 'hrv', days: 28, start, plan: stPlan(28, 4242), log: {}, sdDay: 6 }, rows = {};
+      for (let i = 0; i < 28; i++) rows[addDays(start, i + 1)] = { hrv: 50 + (e.plan[i] ? eff : 0) + noise * gauss() + 3 * Math.sin(i / 4) };
+      return { e, rows };
+    };
+    let x = mk(6, 3), st = stStats(x.e, x.rows), v = stVerdict(x.e, st);
+    t('Studie: echte Wirkung (+6 ms) wird gefunden', st.n === 14 && near(st.diff, 6, 2.5) && st.p < 0.05 && v.k === 'hilft', JSON.stringify([st.diff, st.p, v.k]));
+    x = mk(0, 0.3); st = stStats(x.e, x.rows); v = stVerdict(x.e, st);
+    t('Studie: ohne Wirkung und ruhige Werte: kaum Wirkung', v.k === 'kaum' && st.p > 0.05, JSON.stringify([st.diff, st.lo, st.hi, st.p, v.k]));
+    x = mk(0, 6); st = stStats(x.e, x.rows); v = stVerdict(x.e, st);
+    t('Studie: ohne Wirkung, unruhige Werte: kein falsches Hilft', v.k !== 'hilft' && v.k !== 'schadet', JSON.stringify([st.diff, st.p, v.k]));
+    x = mk(6, 3); x.e.log[x.e.start] = false; x.e.log[addDays(x.e.start, 5)] = false; delete x.rows[addDays(x.e.start, 10)];
+    st = stStats(x.e, x.rows);
+    t('Studie: nicht eingehaltene Tage und fehlende Werte fallen samt Paar raus', st.n === 11 && st.skipped === 3, st.n + '/' + st.skipped);
+    const tx = stText(x.e, st);
+    t('Studie: Text für Claude mit JSON', tx.startsWith('STUDIE Magnesium abends') && JSON.parse(tx.split('STUDIE-JSON-START\n')[1].split('\nSTUDIE-JSON-ENDE')[0]).paare === 11);
+    const y = mk(6, 3); y.e.start = addDays(today(), -5); st = stStats(y.e, {});
+    t('Studie: laufend, ohne Werte: noch zu wenig', st.pairsDone === 2 && stVerdict(y.e, st).k === 'wenig' && stToday(y.e, today()) === y.e.plan[5]);
   }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
