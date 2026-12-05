@@ -81,3 +81,5 @@ v1.9 (code 15, 2026-12-05): Protein per Essensfoto (`FOODS`, `foodMatch`, `parse
 Geraetetest 1.9 (2026-12-05): Essensfoto klappt am Pixel „ganz solide, wenn gut erkennbar“.
 
 v2.0 (code 16, 2026-12-05): Studienlabor (`ST_DAYS`, `stPlan` gepaarte Zufallsfolge, `activeStudy`, `stStats` mit Vorzeichen-Permutation exakt bis 14 Paare, `stVerdict`, `stMde`, `stHist`, `stText` Format STUDIE + STUDIE-JSON, `stHomeCard`, `stInsightsCard`, `stDialog`). Studien liegen in `db.exps` mit `study: true` (`activeExp` und die Liste früherer Experimente blenden sie aus). Ein Paar zählt erst, wenn sein zweiter Tag vorbei ist. Das STUDIE-Format kennen die Skills noch nicht (Claude liest es frei); bei Bedarf im Debrief-Skill ergänzen. Selbsttest 65/65, im Browser mit erfundenen Oura-Werten durchgespielt (Start, Tageskarte, fertige Studie +5 ms → „hilft“, p 0.016); am Gerät ungetestet.
+
+Geraetetest 2.0 (2026-12-05): Studienlabor laeuft am Pixel („sollte passen“).
