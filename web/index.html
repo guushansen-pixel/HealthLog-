@@ -192,7 +192,7 @@ function reportText(d, ziel, inbox, od) {
   const oura = ouraText(od || (db.oura ? db.oura.days : {}), d.datum);
   if (oura) { parts.unshift(oura); names.unshift('Oura'); }
   return 'HEALTHOS-TAG ' + d.datum + ' (' + WD[wd(d.datum)] + ') · HealthLog' + (names.length ? ' + ' + names.join(', ') : '') +
-    '\n\n' + [logText(d, ziel)].concat(parts).join('\n\n');
+    '\n\n' + [logText(d, ziel)].concat(parts, [fcReportText(d.datum)].filter(Boolean)).join('\n\n');
 }
 function hmOf(ts) { const x = new Date(ts); return String(x.getHours()).padStart(2, '0') + ':' + String(x.getMinutes()).padStart(2, '0'); }
 function reportCard(d) {
@@ -375,6 +375,185 @@ function parseExpProposal(text) {
 // Feldnamen des Health OS Analyzer (Skill health-os-debrief, Abschnitt Oura);
 // Rohdaten und Nachtkurven bleiben nicht liegen. Dazu persoenliche Normalwerte
 // und Markierungen - nur Fakten, keine Empfehlung (die macht der Chat).
+// ---------------------------------------------------------------- Prognose „Morgen früh“ (seit v1.8)
+// Sagt abends HRV, Readiness und Schlafdauer der kommenden Nacht voraus. Gelernt wird
+// nur aus Daniels eigenen Tagen: Abweichung vom eigenen 14-Tage-Schnitt, erklärt durch
+// die letzte Nacht, freie Folgetage und die Hebel des Abends (gedämpfte Regression).
+// Ein Hebel bekommt erst eine Zahl, wenn genug Tage mit und ohne ihn da sind.
+const FC_TARGETS = [['hrv', 'HRV', ' ms', 0], ['readiness', 'Readiness', '', 0], ['schlaf_h', 'Schlaf', ' h', 1]];
+// [Feld, Text fürs Tun, Text fürs Lassen, Art: g = gute Gewohnheit, b = schlechte, x = nur einrechnen (Training)]
+const FC_LEVERS = [
+  ['alkohol', 'Alkohol', 'Kein Alkohol', 'b'], ['atmung_ok', 'Atemübung', 'ohne Atemübung', 'g'], ['meditation_ok', 'Meditation', 'ohne Meditation', 'g'],
+  ['bett_spaet', 'Ins Bett nach 23:30', 'Ins Bett vor 23:30', 'b'], ['essen_spaet', 'Letzte Mahlzeit ab 20 Uhr', 'Letzte Mahlzeit vor 20 Uhr', 'b'],
+  ['koffein_spaet', 'Kaffee ab 14 Uhr', 'Kein Kaffee ab 14 Uhr', 'b'], ['abends_gearbeitet', 'Abends arbeiten', 'Abends nicht arbeiten', 'b'],
+  ['handy_draussen', 'Handy draußen', 'Handy im Schlafzimmer', 'g'], ['stress_uebung', 'Stress-Übung', 'ohne Stress-Übung', 'g'],
+  ['kraft', 'Krafttraining', 'kein Krafttraining', 'x'], ['cardio', 'Cardio/4x4', 'kein Cardio', 'x'], ['padel', 'Padel', 'kein Padel', 'x'],
+  ['arbeit_spaet', 'Arbeitsende nach 19 Uhr', 'Arbeitsende vor 19 Uhr', 'x'],
+];
+const FC_MIN = 6, FC_LAMBDA = 4, FC_KF = 'healthlog.forecast.v1';
+/** Eigener Schnitt des Ziels über die 14 Tage bis einschließlich t (mind. 5 Werte) oder null. */
+function fcBase(rows, t, f) {
+  const v = []; for (let i = 0; i < 14; i++) { const r = rows[addDays(t, -i)]; if (r && typeof r[f] === 'number') v.push(r[f]); }
+  return v.length >= 5 ? mean(v) : null;
+}
+/** Merkmale des Abends t: letzte Nacht (Abweichung), freier Folgetag, Hebel (zentriert, fehlend = 0). */
+function fcX(rows, t, f, base, shares) {
+  const r = rows[t] || {}, y0 = typeof r[f] === 'number' ? r[f] - base : 0, w = wd(t);
+  return [y0, (w === 5 || w === 6) ? 1 : 0].concat(FC_LEVERS.map((l, j) => typeof r[l[0]] === 'boolean' ? (r[l[0]] ? 1 : 0) - shares[j] : 0));
+}
+/** Gleichungssystem A x = b (Gauss mit Pivot). */
+function fcSolve(A, b) {
+  const n = b.length, M = A.map((r, i) => r.concat([b[i]]));
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    if (Math.abs(M[c][c]) < 1e-12) continue;
+    for (let r = 0; r < n; r++) if (r !== c) { const k = M[r][c] / M[c][c]; for (let j = c; j <= n; j++) M[r][j] -= k * M[c][j]; }
+  }
+  return M.map((r, i) => Math.abs(r[i]) < 1e-12 ? 0 : r[n] / r[i]);
+}
+/** Modell für Ziel f aus allen Abenden vor `until` (exklusiv). Null bei zu wenig Nächten. */
+function fcFit(rows, f, until) {
+  const ex = [];
+  for (const t of Object.keys(rows).sort()) {
+    if (t >= until) break;
+    const nx = rows[addDays(t, 1)], base = fcBase(rows, t, f);
+    if (!nx || typeof nx[f] !== 'number' || base == null) continue;
+    ex.push({ t, y: nx[f] - base, base });
+  }
+  if (ex.length < 21) return { n: ex.length };
+  const cnt = FC_LEVERS.map(l => { let y = 0, n = 0; for (const e of ex) { const v = rows[e.t][l[0]]; if (v === true) y++; else if (v === false) n++; } return { y, n }; });
+  const shares = cnt.map(c => c.y + c.n ? c.y / (c.y + c.n) : 0);
+  const X = ex.map(e => fcX(rows, e.t, f, e.base, shares)), p = X[0].length;
+  // Hebel ohne genug Tage fliessen nicht ein (Spalte bleibt 0)
+  const use = X[0].map((_, j) => j < 2 || (cnt[j - 2].y >= FC_MIN && cnt[j - 2].n >= FC_MIN));
+  const mY = mean(ex.map(e => e.y));
+  const A = Array.from({ length: p }, (_, i) => Array.from({ length: p }, (_, j) => 0)), b = Array(p).fill(0);
+  X.forEach((x, k) => { for (let i = 0; i < p; i++) { if (!use[i]) continue; b[i] += x[i] * (ex[k].y - mY); for (let j = 0; j < p; j++) if (use[j]) A[i][j] += x[i] * x[j]; } });
+  for (let i = 0; i < p; i++) A[i][i] += use[i] ? (i === 0 ? 1 : FC_LAMBDA) : 1;
+  const w = fcSolve(A, b).map((v, i) => use[i] ? v : 0);
+  const res = X.map((x, k) => ex[k].y - mY - x.reduce((s, v, i) => s + v * w[i], 0));
+  const k = use.filter(Boolean).length, s = Math.sqrt(res.reduce((a, v) => a + v * v, 0) / Math.max(1, ex.length - k - 1)) * Math.sqrt(1 + k / ex.length);
+  return { n: ex.length, f, w, mY, s, shares, cnt, use };
+}
+/** Prognose für die Nacht nach dem Abend t. */
+function fcPredict(m, rows, t) {
+  const base = fcBase(rows, t, m.f); if (base == null) return null;
+  const x = fcX(rows, t, m.f, base, m.shares), p = base + m.mY + x.reduce((s, v, i) => s + v * m.w[i], 0);
+  return { p, lo: p - m.s, hi: p + m.s, base };
+}
+/** Hebel des Abends t: Wirkung von „ja“ gegenüber „nein“, offen = noch nicht eingetragen. */
+function fcLevers(m, rows, t, good) {
+  const r = rows[t] || {};
+  return FC_LEVERS.map((l, j) => {
+    const c = m.cnt[j], learned = m.use[j + 2], eff = m.w[j + 2];
+    return { k: l[0], doTxt: l[1], dontTxt: l[2], kind: l[3], learned, have: Math.min(c.y, c.n), eff, set: typeof r[l[0]] === 'boolean' ? r[l[0]] : undefined,
+      gain: learned ? Math.abs(eff) : 0, doIsGood: Math.sign(eff) === good };
+  });
+}
+/** Alles für den Abend t (reine Funktion): {date, out:[{k, name, unit, dec, p, lo, hi, levers, n}], need}. */
+function forecast(rows, t) {
+  const out = []; let need = 0;
+  for (const [f, name, unit, dec] of FC_TARGETS) {
+    const m = fcFit(rows, f, addDays(t, 1));
+    if (!m.w) { need = Math.max(need, 21 - m.n); continue; }
+    const pr = fcPredict(m, rows, t); if (!pr) continue;
+    const good = OUTCOMES.find(o => o[0] === f)[2];
+    out.push(Object.assign({ k: f, name, unit, dec, n: m.n, levers: fcLevers(m, rows, t, good) }, pr));
+  }
+  return { date: addDays(t, 1), out, need };
+}
+/** Rückblick: Prognose für jede der letzten `days` Nächte nur aus den Tagen davor, gegen den 14-Tage-Schnitt. */
+function fcBacktest(rows, f, last, days = 30) {
+  const err = [], naive = []; let inside = 0;
+  for (let i = days; i >= 1; i--) {
+    const t = addDays(last, -i), nx = rows[addDays(t, 1)];
+    if (!nx || typeof nx[f] !== 'number') continue;
+    const m = fcFit(rows, f, addDays(t, 1)); if (!m.w) continue;
+    const pr = fcPredict(m, rows, t); if (!pr) continue;
+    err.push(Math.abs(pr.p - nx[f])); naive.push(Math.abs(pr.base - nx[f]));
+    if (nx[f] >= pr.lo && nx[f] <= pr.hi) inside++;
+  }
+  return err.length ? { n: err.length, mae: mean(err), naive: mean(naive), inside: inside / err.length } : null;
+}
+const fmtN = (v, dec) => (dec ? (Math.round(v * 10) / 10).toFixed(1) : String(Math.round(v))).replace('.', ',');
+const fmtD = (v, dec) => (v >= 0 ? '+' : '−') + fmtN(Math.abs(v), dec);
+/** Gespeicherte Abend-Prognosen: {abend: {for, at, v: {hrv: {p, lo, hi}, …}}} (60 Tage). */
+function fcSave(fc, t) {
+  if (!fc.out.length) return;
+  const v = {}; fc.out.forEach(o => { v[o.k] = { p: +o.p.toFixed(1), lo: +o.lo.toFixed(1), hi: +o.hi.toFixed(1) }; });
+  db.fc[t] = { for: fc.date, at: Date.now(), v };
+  const keep = addDays(today(), -60); Object.keys(db.fc).forEach(k => { if (k < keep) delete db.fc[k]; });
+  store(FC_KF, db.fc);
+}
+/** Morgen-Abgleich für den Tag d: Prognose vom Vorabend gegen Oura. */
+function fcCheck(d) {
+  const saved = db.fc[addDays(d, -1)], x = db.oura.days[d];
+  if (!saved || !x) return [];
+  return FC_TARGETS.filter(t => saved.v[t[0]] && typeof x[t[0]] === 'number').map(([k, name, unit, dec]) => {
+    const s = saved.v[k], ok = x[k] >= s.lo && x[k] <= s.hi;
+    return { k, name, unit, dec, said: s.p, got: x[k], ok };
+  });
+}
+function fcHour() { return window.HL_NOW_H != null ? window.HL_NOW_H : new Date().getHours(); }
+function fcHomeCard() {
+  if (cur !== today()) return '';
+  const rows = rowsAll(db.days, db.metrics, db.settings.ziel);
+  let h = '';
+  const chk = fcCheck(cur);
+  if (chk.length && fcHour() < 18) h += '<div class="card"><h2>Prognose von gestern Abend</h2>' + chk.map(c =>
+    '<div class="row"><span class="grow">' + esc(c.name) + '</span><span class="muted small">gesagt ' + fmtN(c.said, c.dec) + ' · gemessen </span><b>' + fmtN(c.got, c.dec) + esc(c.unit) + '</b>' +
+    '<span class="' + (c.ok ? 'good' : 'muted') + '" style="width:22px;text-align:right">' + (c.ok ? '✓' : '✗') + '</span></div>').join('') +
+    '<div class="muted small" style="margin-top:4px">✓ = in der Spanne. Wie gut sie insgesamt trifft: „Was hilft?“</div></div>';
+  if (fcHour() < 18) return h;
+  const fc = forecast(rows, cur);
+  if (!fc.out.length) return h + (fc.need > 0 ? '<div class="card"><h2>Morgen früh</h2><div class="muted small">Die Prognose braucht noch ' + fc.need + ' Nächte mit Oura-Werten.</div></div>' : '');
+  fcSave(fc, cur);
+  h += '<div class="card"><h2>Morgen früh (' + dLabel(fc.date) + ')</h2><div class="row" style="justify-content:space-between;text-align:center">' +
+    fc.out.map(o => '<div><div class="big" style="font-size:22px">' + fmtN(o.p, o.dec) + '<span class="small muted">' + esc(o.unit) + '</span></div><div class="muted small">' + esc(o.name) + '<br>' + fmtN(o.lo, o.dec) + '–' + fmtN(o.hi, o.dec) + '</div></div>').join('') + '</div>';
+  // Hebel: offene zuerst, je Hebel die Wirkung auf alle Ziele
+  const by = {};
+  fc.out.forEach(o => o.levers.forEach(l => { const e = by[l.k] || (by[l.k] = { l, eff: [], learnedAny: false, have: l.have }); if (l.learned) { e.learnedAny = true; e.eff.push({ o, l }); } e.have = Math.min(e.have, l.have); }));
+  const open = [], done = [], learning = [];
+  Object.values(by).forEach(e => {
+    if (!e.learnedAny) { if (e.l.set === undefined) learning.push(e); return; }
+    const main = e.eff.slice().sort((a, b) => Math.abs(b.l.eff) / (b.o.hi - b.o.lo) - Math.abs(a.l.eff) / (a.o.hi - a.o.lo))[0];
+    if (Math.abs(main.l.eff) < (main.o.hi - main.o.lo) * 0.2) return;   // zu klein, um es zu nennen
+    const sensible = e.l.kind === 'g' ? main.l.doIsGood : e.l.kind === 'b' ? !main.l.doIsGood : false;   // Rauschen in die falsche Richtung nicht als Rat
+    const txt = e.eff.filter(x => Math.abs(x.l.eff) >= (x.o.dec ? 0.05 : 0.5)).map(x => esc(x.o.name) + ' ' + fmtD(main.l.doIsGood ? x.l.eff : -x.l.eff, x.o.dec) + esc(x.o.unit)).join(' · ');
+    const score = Math.abs(main.l.eff) / (main.o.hi - main.o.lo);
+    if (e.l.set === undefined && sensible) open.push({ score, html: '<div class="item" style="display:block"><b>' + esc(main.l.doIsGood ? e.l.doTxt : e.l.dontTxt) + '</b><div class="muted small">' + txt + '</div></div>' });
+    else if (e.l.set !== undefined) done.push({ score, html: esc(e.l.set ? e.l.doTxt : e.l.dontTxt) });
+  });
+  open.sort((a, b) => b.score - a.score); done.sort((a, b) => b.score - a.score);
+  if (open.length) h += '<div class="small" style="margin-top:10px"><b>Was heute Abend noch hilft</b> <span class="muted">(gegenüber dem Gegenteil)</span></div>' + open.slice(0, 4).map(x => x.html).join('');
+  if (done.length) h += '<div class="muted small" style="margin-top:6px">Schon eingerechnet: ' + done.slice(0, 5).map(x => x.html).join(', ') + '</div>';
+  learning.splice(0, learning.length, ...learning.filter(e => e.l.kind !== 'x'));
+  if (learning.length) h += '<div class="muted small" style="margin-top:6px">Lernt noch: ' + learning.slice(0, 4).map(e => esc(e.l.doTxt) + ' (' + e.have + '/' + FC_MIN + ')').join(', ') + '</div>';
+  h += '<div class="muted small" style="margin-top:6px">Spanne: so weit lag die Prognose in 2 von 3 Nächten. Gelernt aus ' + fc.out[0].n + ' Nächten, nur aus deinen Daten.</div></div>';
+  return h;
+}
+/** Zeilen für den Tagesbericht (Abend d: Prognose für d+1, Morgen d: Abgleich). */
+function fcReportText(d) {
+  const L = [], chk = fcCheck(d), s = db.fc[d];
+  if (chk.length) L.push('Prognose für letzte Nacht (von gestern Abend): ' + chk.map(c => c.name + ' gesagt ' + fmtN(c.said, c.dec) + ', gemessen ' + fmtN(c.got, c.dec) + c.unit + (c.ok ? ' (in der Spanne)' : ' (außerhalb)')).join(' · '));
+  if (s) L.push('Prognose für ' + dLabel(s.for) + ': ' + FC_TARGETS.filter(t => s.v[t[0]]).map(([k, name, unit, dec]) => name + ' ' + fmtN(s.v[k].p, dec) + unit + ' (' + fmtN(s.v[k].lo, dec) + '–' + fmtN(s.v[k].hi, dec) + ')').join(' · '));
+  return L.length ? 'PROGNOSE (HealthLog, aus eigenen Daten)\n' + L.join('\n') : '';
+}
+function fcInsightsCard(rows) {
+  const last = today(), lines = [];
+  for (const [f, name, unit, dec] of FC_TARGETS) {
+    const b = fcBacktest(rows, f, last);
+    if (b) lines.push('<div class="item"><div class="grow">' + esc(name) + '<div class="muted small">' + b.n + ' Nächte · ' + Math.round(b.inside * 100) + ' % in der Spanne</div></div>' +
+      '<div class="small" style="text-align:right">± ' + fmtN(b.mae, dec || (b.mae < 10 ? 1 : 0)) + esc(unit) + '<div class="muted">nur Schnitt ± ' + fmtN(b.naive, dec || (b.naive < 10 ? 1 : 0)) + '</div></div></div>');
+  }
+  const saved = Object.keys(db.fc).map(k => fcCheck(db.fc[k].for)).filter(c => c.length);
+  return '<div class="card"><h2>Wie gut trifft die Prognose?</h2>' + (lines.length ? lines.join('') +
+    '<div class="muted small" style="margin-top:6px">Rückblick auf die letzten 30 Nächte: jede Nacht nur aus den Tagen davor vorhergesagt. ± = so weit lag sie im Schnitt daneben; „nur Schnitt“ = einfach den eigenen 14-Tage-Schnitt angenommen. Ist die Prognose nicht besser, lernt sie noch.</div>' : '<div class="muted small">Noch zu wenige Nächte mit Oura-Werten.</div>') +
+    (saved.length ? '<div class="muted small" style="margin-top:6px">Abends gespeichert und morgens geprüft: ' + saved.length + (saved.length === 1 ? ' Nacht, ' : ' Nächte, ') + saved.flat().filter(c => c.ok).length + ' von ' + saved.flat().length + ' Werten in der Spanne.</div>' : '') + '</div>';
+}
+
+db.fc = load(FC_KF, {});
 const KO = 'healthlog.oura.v1';
 db.oura = Object.assign({ days: {}, last: 0, err: '' }, load(KO, {}));
 function saveOura() { store(KO, db.oura); }
@@ -763,7 +942,7 @@ function mealDialog(i) {
 }
 
 // ---------------------------------------------------------------- Backup
-function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps, routines: db.routines, oura: db.oura.days }); }
+function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps, routines: db.routines, oura: db.oura.days, forecasts: db.fc }); }
 function importText(text) {
   let d; try { d = JSON.parse(text); } catch (e) { return 'Kein gültiger Export (kein JSON).'; }
   if (!d || d.app !== 'healthlog' || !d.days || typeof d.days !== 'object' || Array.isArray(d.days)) return 'Das ist kein HealthLog-Export.';
@@ -772,6 +951,7 @@ function importText(text) {
   if (Array.isArray(d.experiments)) { db.exps = d.experiments; saveExps(); }
   if (Array.isArray(d.routines) && d.routines.every(r => r && r.id && Array.isArray(r.steps))) { db.routines = d.routines; saveRoutines(); }
   if (d.oura && typeof d.oura === 'object' && !Array.isArray(d.oura)) { db.oura.days = d.oura; saveOura(); }
+  if (d.forecasts && typeof d.forecasts === 'object' && !Array.isArray(d.forecasts)) { db.fc = d.forecasts; store(FC_KF, db.fc); }
   return null;
 }
 function exportDialog() {
@@ -824,6 +1004,7 @@ VIEWS.home = () => {
   if (window.HL_TEST) h += '<div class="card small" id="selftest">Selbsttest: ' + HL_TEST.ok + ' OK, ' + HL_TEST.fail + ' Fehler</div>';
   if (cur === today()) h += rtHomeCard();
   h += ouraHomeCard();
+  h += fcHomeCard();
 
   h += '<div class="card"><h2>Protein</h2><div class="row"><div class="big grow">' + Math.round(sum) + ' g</div><div class="muted small">Untergrenze ' + s.ziel + ' g' +
     (sum >= s.ziel ? ' <span class="good">erreicht ✓</span>' : ', noch ' + Math.round(s.ziel - sum)) + '</div></div>' +
@@ -890,6 +1071,7 @@ VIEWS.insights = () => {
   const past = db.exps.filter(e => e !== a).slice(0, 4);
   if (past.length) h += '<details><summary>Frühere (' + past.length + ')</summary>' + past.map(e => expBlock(e, false)).join('') + '</details>';
   h += '</div>';
+  h += fcInsightsCard(rows);
   // Zusammenhaenge
   const avail = OUTCOMES.filter(o => dates.some(dt => typeof rows[dt][o[0]] === 'number'));
   h += '<div class="card"><h2>Was hängt zusammen?</h2>';
@@ -932,7 +1114,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() +
-    '<div class="muted small">HealthLog v1.7 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v1.8 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -1331,6 +1513,37 @@ function hlTests() {
     t('Oura: ohne Werte kein Block', !reportText(emptyDay('2026-12-03'), 135, {}, {}).includes('OURA'));
     const rows = rowsAll({ '2026-12-01': Object.assign(emptyDay('2026-12-01'), { mahlzeiten: [{ zeit: '20:30', was: 'x', protein_g: 30 }] }) }, {}, 135, od);
     t('Was hilft? mit Oura: Werte und Bettzeit der Folgenacht', rows['2026-12-02'].hrv === 18 && rows['2026-12-01'].bett_spaet === true && rows['2026-12-01'].essen_spaet === true && OUTCOMES.some(x => x[0] === 'hrv'), JSON.stringify(rows['2026-12-01'])); }
+  { // Prognose (1.8): erfundene 120 Tage, Alkohol kostet 8 ms HRV in der Nacht danach, Atemuebung bringt 3
+    let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, g = () => (rnd() + rnd() + rnd() - 1.5) * 1.2;
+    const rows = {}, T = '2026-12-05';
+    for (let i = 120; i >= 0; i--) { const d = addDays(T, -i); rows[d] = { alkohol: rnd() < 0.2, atmung_ok: rnd() < 0.5, kraft: rnd() < 0.3 }; }
+    for (let i = 119; i >= 0; i--) {
+      const d = addDays(T, -i), p = rows[addDays(d, -1)];
+      rows[d].hrv = Math.round(42 + g() * 3 - (p.alkohol ? 8 : 0) + (p.atmung_ok ? 3 : 0));
+      rows[d].readiness = Math.round(75 + g() * 3 - (p.alkohol ? 6 : 0));
+      rows[d].schlaf_h = Math.round((6.6 + g() * 0.4 + (wd(addDays(d, -1)) === 5 || wd(addDays(d, -1)) === 6 ? 0.8 : 0)) * 10) / 10;
+    }
+    delete rows[T].alkohol; delete rows[T].atmung_ok;
+    const fc = forecast(rows, T), hrv = fc.out.find(o => o.k === 'hrv');
+    const lv = k => hrv.levers.find(l => l.k === k);
+    t('Prognose: drei Ziele, Spanne um die Vorhersage', fc.date === '2026-12-06' && fc.out.length === 3 && hrv.lo < hrv.p && hrv.p < hrv.hi && Math.abs(hrv.p - 42) < 6, JSON.stringify(fc.out.map(o => [o.k, o.p, o.lo, o.hi])));
+    t('Prognose: lernt Alkohol und Atmung', lv('alkohol').learned && lv('alkohol').eff < -5 && lv('alkohol').eff > -10 && !lv('alkohol').doIsGood && lv('atmung_ok').eff > 1.5 && lv('atmung_ok').doIsGood && lv('alkohol').set === undefined,
+      [lv('alkohol').eff, lv('atmung_ok').eff].join());
+    t('Prognose: seltene Hebel lernen noch', !lv('padel').learned && lv('padel').have === 0);
+    const sl = fc.out.find(o => o.k === 'schlaf_h'), fri = forecast(rows, '2026-12-04').out.find(o => o.k === 'schlaf_h'), thu = forecast(rows, '2026-12-03').out.find(o => o.k === 'schlaf_h');
+    t('Prognose: freier Folgetag', fri.p - thu.p > 0.4, [fri.p, thu.p].join());
+    const few = {}; for (let i = 10; i >= 0; i--) few[addDays(T, -i)] = { hrv: 40 };
+    t('Prognose: zu wenig Naechte', forecast(few, T).out.length === 0 && forecast(few, T).need > 0);
+    const bt = fcBacktest(rows, 'hrv', T);
+    t('Prognose: Rueckblick besser als nur Schnitt', bt && bt.n >= 25 && bt.mae < bt.naive && bt.inside > 0.4, JSON.stringify(bt));
+    const svF = db.fc, svO = db.oura.days;
+    db.fc = { '2026-12-04': { for: '2026-12-05', at: 1, v: { hrv: { p: 41, lo: 37, hi: 45 }, schlaf_h: { p: 6.8, lo: 6.3, hi: 7.3 } } }, '2026-12-05': { for: '2026-12-06', at: 2, v: { hrv: { p: 43.2, lo: 39, hi: 47.4 } } } };
+    db.oura.days = { '2026-12-05': { hrv: 48, schlaf_h: 7 } };
+    const ck = fcCheck('2026-12-05'), rt = fcReportText('2026-12-05');
+    t('Prognose: Morgen-Abgleich und Tagesbericht', ck.length === 2 && ck[0].ok === false && ck[1].ok === true &&
+      rt.startsWith('PROGNOSE') && rt.includes('HRV gesagt 41, gemessen 48 ms (außerhalb)') && rt.includes('Prognose für So 06.12.: HRV 43 ms (39–47)'), rt);
+    db.fc = svF; db.oura.days = svO;
+  }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };

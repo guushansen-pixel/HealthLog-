@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8 (code 14) – 2026-12-05
+
+- **Prognose „Morgen früh“:** ab 18 Uhr sagt HealthLog HRV, Readiness und Schlafdauer der kommenden Nacht voraus, mit Spanne (so weit lag sie in 2 von 3 Nächten). Gelernt nur aus den eigenen Tagen: Abweichung vom eigenen 14-Tage-Schnitt, erklärt durch die letzte Nacht, freie Folgetage (Fr/Sa) und die Hebel des Abends (gedämpfte Regression, `fcFit`). Ein Hebel zählt erst ab 6 Tagen mit und 6 ohne; bis dahin „lernt noch“.
+- „Was heute Abend noch hilft“: offene Hebel (Alkohol, Atemübung, Meditation, Bett vor 23:30, späte Mahlzeit, Kaffee ab 14 Uhr, abends arbeiten, Handy draußen, Stress-Übung) mit ihrer Wirkung auf alle drei Werte; nur wenn die Wirkung spürbar ist und in die sinnvolle Richtung zeigt. Training wird nur eingerechnet.
+- Morgens: „Prognose von gestern Abend“ gegen die Oura-Werte (✓ in der Spanne). „Was hilft?“: „Wie gut trifft die Prognose?“ – Rückblick auf 30 Nächte, jede nur aus den Tagen davor vorhergesagt, gegen den bloßen 14-Tage-Schnitt.
+- Tagesbericht: Block `PROGNOSE` (Abgleich der letzten Nacht, Prognose für morgen). Abend-Prognosen liegen 60 Tage unter `healthlog.forecast.v1` und sind im Backup.
+
 ## 1.7 (code 13) – 2026-12-04
 
 - **Verlauf für Fundus** (Gedächtnis über alle Apps): `historyJson` bündelt je Tag den HealthLog-Text, Oura, die flache Zeile aus `rowsAll` (auch aus dem dauerhaften Archiv) und die Lieferungen der anderen Apps der letzten 14 Tage, jeweils ohne JSON-Blöcke. Die Web-App schreibt das nach jeder Änderung (1,5 s verzögert) per `publishHistory` in eine Datei; `HealthOsInbox` liefert sie unter `.../history` (eine Zeile je Tag, `selectionArgs[0]` = erstes Datum), nur an Apps mit Daniels Signatur.
