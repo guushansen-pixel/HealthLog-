@@ -77,3 +77,5 @@ v1.7 (code 13, 2026-12-04): Verlauf für Fundus 2.8 (`historyJson`, `publishHist
 v1.8 (code 14, 2026-12-05): Prognose „Morgen früh“ (`FC_TARGETS`, `FC_LEVERS` mit Art g/b/x, `fcFit`/`fcPredict`/`forecast`/`fcBacktest`, `fcHomeCard`, `fcCheck`, `fcReportText`, `fcInsightsCard`; kv `healthlog.forecast.v1`). Uhrzeit im Test über `window.HL_NOW_H`. Achtung: Oura-Werte am Datum D gehören zur Nacht vor D; `lesen_ok` meint den Vorabend und ist deshalb kein Hebel. Selbsttest 53/53 (im Browser mit erfundenen 120 Tagen); am Gerät ungetestet.
 
 v1.9 (code 15, 2026-12-05): Protein per Essensfoto (`FOODS`, `foodMatch`, `parseNanoFoods`, `photoRows`, `photoTemplate`, `photoDialog`; `HlAi.java`, `MealPhoto.java`, Provider `${applicationId}.photo`). Nano schätzt nur Lebensmittel und Mengen, das Protein rechnet die Tabelle. Build braucht jetzt AndroidX + genai-prompt (wie Fundus). Selbsttest 58/58, Dialog im Browser mit nachgespieltem Foto; am Gerät ungetestet (Kamera-Rückgabe, Nano-Qualität bei Essen, Antwortzeit).
+
+Geraetetest 1.9 (2026-12-05): Essensfoto klappt am Pixel „ganz solide, wenn gut erkennbar“.
