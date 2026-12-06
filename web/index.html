@@ -796,6 +796,8 @@ function historyJson(inboxOf) {
       (x.apps = x.apps || {})[pkg] = { text: stripJson(ib[pkg].text), at: ib[pkg].at || 0 };
     }
   }
+  const st = activeStudy();
+  if (st) { const x = out[today()] || (out[today()] = { row: {} }); x.study = { id: st.id, name: st.name, start: st.start, days: st.days, plan: st.plan, auto: st.auto || null }; }
   return JSON.stringify({ v: 1, at: Date.now(), ziel: db.settings.ziel, days: out });
 }
 let histT = 0;
@@ -861,6 +863,34 @@ function stHist(rows, o, before) {
 }
 /** Ab welchem Unterschied die Studie ihn wahrscheinlich findet (80 % Trefferchance, 5 % Irrtum). */
 function stMde(sdPair, pairs) { return sdPair && pairs ? 2.8 * sdPair / Math.sqrt(pairs) : null; }
+// Studien mit Automatik (2.2): eine andere App liefert, ob es am Tag passiert ist.
+// bw_res_abend: Breathe Well, Resonanz- oder Coherent-Atmung ab 17 Uhr, mindestens 5 Minuten.
+const ST_AUTO = {
+  bw_res_abend: { name: 'Resonanzatmung abends (Breathe Well)', pkg: 'com.daniel.breathewell', out: 'hrv',
+    hint: 'Breathe Well hakt automatisch ab: Resonanz- oder Coherent-Atmung ab 17 Uhr, mindestens 5 Minuten. Breathe Well zeigt dir auch, ob heute ein Ja- oder Nein-Tag ist.' },
+};
+/** Aus dem ATMUNG-Text: gab es abends (ab 17 Uhr) mindestens 5 Minuten Resonanz/Coherent? */
+function bwEveningRes(text) {
+  if (!text) return false;
+  return String(text).split('\n').some(l => { const m = /^(\d{2}):\d{2} (Mein Resonanz-Tempo|Coherent)[^|]*\| (\d+) min/.exec(l.trim()); return !!m && +m[1] >= 17 && +m[3] >= 5; });
+}
+/** Automatische Einträge (rein): plan, start, log, alog, Lieferung je Tag -> neue log/alog. Von Hand gesetzte Tage bleiben. */
+function stAutoLog(e, textOf, now) {
+  const log = Object.assign({}, e.log || {}), alog = Object.assign({}, e.alog || {});
+  for (let i = 0; i < e.days; i++) {
+    const dt = addDays(e.start, i); if (dt > now || dt < addDays(now, -13)) continue;
+    if (log[dt] !== undefined && !alog[dt]) continue;
+    const t = textOf(dt), did = bwEveningRes(t), ja = e.plan[i];
+    if (dt === now && !did) { if (alog[dt]) { delete log[dt]; delete alog[dt]; } continue; }   // heute noch offen
+    log[dt] = ja ? did : !did; alog[dt] = true;
+  }
+  return { log, alog };
+}
+function stAutoSync(e) {
+  if (!e || !e.auto || !ST_AUTO[e.auto] || !NATIVE || !NATIVE.inbox) return;
+  const pkg = ST_AUTO[e.auto].pkg, x = stAutoLog(e, dt => { const ib = inboxFor(dt)[pkg]; return ib && ib.text; }, today());
+  if (JSON.stringify(x.log) !== JSON.stringify(e.log || {})) { e.log = x.log; e.alog = x.alog; saveExps(); }
+}
 function stStats(e, rows) {
   const o = stOut(e); if (!o) return null;
   const val = dt => { const r = rows[o[3] ? addDays(dt, o[3]) : dt]; return r && typeof r[o[0]] === 'number' ? r[o[0]] : null; };
@@ -910,10 +940,12 @@ function stText(e, st) {
 }
 function stHomeCard() {
   const e = activeStudy(); if (!e) return '';
+  stAutoSync(e);
   const t = stToday(e, today()), k = (e.log || {})[today()];
   return '<div class="card"><h2>Studie · Tag ' + (stDayIdx(e, today()) + 1) + ' von ' + e.days + '</h2><div><b>' + esc(e.name) + '</b></div>' +
     '<div class="big" style="margin:6px 0">Heute: ' + (t ? '<span class="good">JA</span>' : '<span class="bad">NEIN</span>') + '</div>' +
     '<div class="muted small">' + (t ? 'Heute machen.' : 'Heute bewusst weglassen.') + ' Der Zufall entscheidet jeden Tag neu – so zeigt sich, was wirklich wirkt.</div>' +
+    (e.auto && ST_AUTO[e.auto] ? '<div class="muted small" style="margin-top:4px">' + esc(ST_AUTO[e.auto].hint) + (k !== undefined && (e.alog || {})[today()] ? ' Heute erkannt.' : '') + '</div>' : '') +
     '<div class="chips">' + chip('✓ wie geplant', k === true ? 'on' : '', 'stlog', '1') + chip('✗ nicht geklappt', k === false ? 'no' : '', 'stlog', '0') + '</div></div>';
 }
 function stBlock(e, open, rows) {
@@ -926,6 +958,7 @@ function stBlock(e, open, rows) {
     '<div class="row" style="margin-top:8px"><button class="grow" data-a="stcopy" data-v="' + e.id + '">Für Claude kopieren</button>' + (open ? '<button class="ghost" data-a="stend" data-v="' + e.id + '">Beenden</button>' : '') + '</div></div>';
 }
 function stInsightsCard(rows) {
+  stAutoSync(activeStudy());
   const a = activeStudy(), past = db.exps.filter(e => e.study && e !== a).slice(0, 5);
   let h = '<div class="card"><h2>Studienlabor</h2>';
   if (a) h += stBlock(a, true, rows);
@@ -941,6 +974,7 @@ function stDialog() {
   let out = (avail.find(o => o[0] === 'hrv') || avail[0])[0], days = 28;
   openModal('<h3>Neue Studie</h3><div class="muted small">Eine Sache, die du an einem Tag machen oder lassen kannst und deren Wirkung bis zum nächsten Morgen sichtbar ist.</div>' +
     '<label class="f">Was testest du?</label><input type="text" id="s-name" placeholder="z. B. Magnesium abends">' +
+    '<div class="chips" style="margin-top:6px">' + Object.keys(ST_AUTO).map(k => '<button class="chip" data-auto="' + k + '">⚡ ' + esc(ST_AUTO[k].name) + '</button>').join('') + '</div>' +
     '<label class="f">Woran misst du es?</label><div class="chips" id="s-out">' + avail.map(o => '<button class="chip' + (o[0] === out ? ' on' : '') + '" data-o="' + o[0] + '">' + esc(o[1]) + '</button>').join('') + '</div>' +
     '<label class="f">Wie lange?</label><div class="chips" id="s-days">' + ST_DAYS.map(n => '<button class="chip num' + (n === days ? ' on' : '') + '" data-d="' + n + '">' + n + ' Tage</button>').join('') + '</div>' +
     '<div class="muted small" id="s-hint" style="margin-top:8px"></div>' +
@@ -951,13 +985,17 @@ function stDialog() {
     };
     m.querySelector('#s-out').onclick = ev => { const b = ev.target.closest('[data-o]'); if (!b) return; out = b.dataset.o; m.querySelectorAll('#s-out .chip').forEach(x => x.classList.toggle('on', x === b)); hint(); };
     m.querySelector('#s-days').onclick = ev => { const b = ev.target.closest('[data-d]'); if (!b) return; days = +b.dataset.d; m.querySelectorAll('#s-days .chip').forEach(x => x.classList.toggle('on', x === b)); hint(); };
+    let auto = null;
+    m.querySelectorAll('[data-auto]').forEach(b => b.onclick = () => { auto = b.dataset.auto; const A = ST_AUTO[auto]; m.querySelector('#s-name').value = A.name; m.querySelectorAll('[data-auto]').forEach(x => x.classList.toggle('on', x === b));
+      if (avail.some(o => o[0] === A.out)) { out = A.out; m.querySelectorAll('#s-out .chip').forEach(x => x.classList.toggle('on', x.dataset.o === out)); } hint(); m.querySelector('#s-hint').innerHTML += '<br>' + esc(A.hint); });
     m.querySelector('#s-x').onclick = closeModal;
     m.querySelector('#s-ok').onclick = () => {
       const name = m.querySelector('#s-name').value.trim();
       if (!name) { m.querySelector('#s-msg').textContent = 'Bitte kurz beschreiben, was du testest.'; return; }
       const a = activeStudy(); if (a) a.closed = today();
       const id = Date.now(), hs = stHist(rows, OUTCOMES.find(x => x[0] === out), today());
-      db.exps.unshift({ id, study: true, name: name.slice(0, 80), out, days, start: today(), plan: stPlan(days, id), log: {}, sdDay: hs.sdDay, sdPair: hs.sdPair });
+      const au = auto && name === ST_AUTO[auto].name ? auto : null;
+      db.exps.unshift(Object.assign({ id, study: true, name: name.slice(0, 80), out, days, start: today(), plan: stPlan(days, id), log: {}, sdDay: hs.sdDay, sdPair: hs.sdPair }, au ? { auto: au, alog: {} } : {}));
       saveExps(); closeModal(); render('insights');
     };
     hint();
@@ -1140,7 +1178,7 @@ const ACT = {
   expnew() { expDialog(); },
   stnew() { stDialog(); },
   simopen() { simDialog(); },
-  stlog(v) { const e = activeStudy(); if (!e) return; e.log = e.log || {}; const want = v === '1'; if (e.log[today()] === want) delete e.log[today()]; else e.log[today()] = want; saveExps(); render('home'); },
+  stlog(v) { const e = activeStudy(); if (!e) return; e.log = e.log || {}; const want = v === '1'; if (e.alog) delete e.alog[today()]; if (e.log[today()] === want) delete e.log[today()]; else e.log[today()] = want; saveExps(); render('home'); },
   stend(v) { const e = db.exps.find(x => String(x.id) === v); if (e) { e.closed = today(); saveExps(); } render('insights'); },
   stcopy(v, el) {
     const e = db.exps.find(x => String(x.id) === v); if (!e) return;
@@ -1517,7 +1555,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() +
-    '<div class="muted small">HealthLog v2.1 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.2 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -1995,6 +2033,16 @@ function hlTests() {
     t('Studie: Text für Claude mit JSON', tx.startsWith('STUDIE Magnesium abends') && JSON.parse(tx.split('STUDIE-JSON-START\n')[1].split('\nSTUDIE-JSON-ENDE')[0]).paare === 11);
     const y = mk(6, 3); y.e.start = addDays(today(), -5); st = stStats(y.e, {});
     t('Studie: laufend, ohne Werte: noch zu wenig', st.pairsDone === 2 && stVerdict(y.e, st).k === 'wenig' && stToday(y.e, today()) === y.e.plan[5]);
+  }
+  { // Auto-Studie (2.2)
+    const ev = '18:42 Mein Resonanz-Tempo (5,5/min): 55 Atemzüge | 10 min', mo = '07:10 Mein Resonanz-Tempo (5,5/min): 55 Atemzüge | 10 min', sh = '19:00 Coherent Breathing: 3 Runden | 3 min';
+    t('Auto-Studie: Abend-Resonanz erkannt', bwEveningRes('ATMUNG 2026-12-01 (Mo)\n' + mo + '\n' + ev) && !bwEveningRes(mo) && !bwEveningRes(sh) && bwEveningRes('17:05 Coherent Breathing: 10 Runden | 6 min') && !bwEveningRes(''));
+    const e = { start: '2026-12-01', days: 4, plan: [true, false, false, true], log: { '2026-12-02': false }, alog: {} };
+    const tx = { '2026-12-01': ev, '2026-12-02': ev, '2026-12-03': ev };
+    const a = stAutoLog(e, dt => tx[dt], '2026-12-04');
+    t('Auto-Studie: Ja/Nein-Tage aus Lieferungen, Hand-Eintrag bleibt, heute offen', a.log['2026-12-01'] === true && a.log['2026-12-02'] === false && !a.alog['2026-12-02'] && a.log['2026-12-03'] === false && a.log['2026-12-04'] === undefined, JSON.stringify(a));
+    const b = stAutoLog(Object.assign({}, e, a), dt => Object.assign({ '2026-12-04': ev }, tx)[dt], '2026-12-04');
+    t('Auto-Studie: heute nach der Sitzung abgehakt', b.log['2026-12-04'] === true && b.alog['2026-12-04'] === true);
   }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
