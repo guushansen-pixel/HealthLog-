@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1 (code 17) – 2026-12-06
+
+- **Woche durchspielen** (Abendkarte „Morgen früh“ und „Was hilft?“ → „Wie gut trifft die Prognose?“): die nächsten 7 Abende planen – je Hebel und Abend ✓ machen, ✗ lassen oder leer = wie sonst – und sehen, wohin HRV, Readiness und Schlaf Nacht für Nacht laufen. Zwei Pläne A und B gegen „wie immer“ (gestrichelt), Vorlagen „wie letzte Woche“ und „alles gut“, Wochenschnitt mit Abstand zu „wie immer“. „Für Claude kopieren“ liefert den Block WOCHENPLAN-SIMULATION.
+- Rechnung: das Prognose-Modell aus 1.8 Abend für Abend hintereinander, jede Nacht startet bei der vorhergesagten Nacht davor (`simRun`); nur gelernte Hebel erscheinen. Pläne liegen in kv `healthlog.sim.v1` nach Datum, vergangene Tage fallen weg.
+
 ## 2.0 (code 16) – 2026-12-05
 
 - **Studienlabor** (unter „Was hilft?“): eine Frage wie „Hilft Magnesium abends meiner HRV?“ als echte kleine Studie. Der Zufall legt je zwei Tage einen Ja- und einen Nein-Tag fest (14, 20 oder 28 Tage); die Startseite zeigt jeden Morgen „Heute: JA“ oder „NEIN“, abhaken mit „wie geplant“ / „nicht geklappt“. Auswertung je Paar: Unterschied, 95-%-Bereich und Zufallstest (Vorzeichen-Permutation), dazu ein Urteil in Worten (hilft / schadet / kaum Wirkung / unklar). Beim Start zeigt die App, ab welchem Unterschied die Studie ihn findet (aus den eigenen Schwankungen). „Für Claude kopieren“ liefert den Block STUDIE mit JSON.
