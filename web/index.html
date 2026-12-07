@@ -62,6 +62,36 @@ select { font: inherit; color: var(--txt); background: #0E1319; border: 1px soli
 .simg td button.n { background: rgba(229,103,79,.15); border-color: var(--bad); }
 .btns { display: flex; gap: 8px; margin-top: 12px; } .btns button { flex: 1; }
 textarea.mono { height: 110px; font: 12px/1.4 monospace; }
+/* ====================================================================
+   Design 2026 (seit v2.3) - gemeinsame Grundlage aus Breathe Well 2.9,
+   eigene Akzentfarbe Gruen. Nur Tokens und Bausteine, die Regeln oben bleiben.
+   ==================================================================== */
+:root {
+  --bg: #0C1220; --card: #141D30; --line: #22304A; --txt: #E9EEF6; --muted: #8E9BB3;
+  --acc: #57C98A; --on-acc: #04210F; --good: #5BD19A; --bad: #F08A7A; --warn: #F2C14E;
+  --chip: #1B2740; --field: #0A1020;
+  --shadow: 0 1px 0 rgba(255,255,255,0.03) inset, 0 6px 18px rgba(0,0,0,0.25);
+}
+html, body { -webkit-font-smoothing: antialiased; }
+body { background: radial-gradient(120% 50% at 10% -5%, rgba(87,201,138,0.14), transparent 60%), radial-gradient(90% 40% at 100% 0%, rgba(110,140,255,0.12), transparent 60%), var(--bg) fixed; min-height: 100vh; }
+header h1 { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
+.card { border: none; border-radius: 20px; padding: 16px; margin: 12px 0; box-shadow: var(--shadow); }
+.card h2 { color: var(--acc); font-size: 12px; letter-spacing: .08em; font-weight: 700; }
+.big { font-weight: 800; letter-spacing: -0.02em; }
+button, .chip { background: var(--chip); border: none; border-radius: 999px; padding: 10px 14px; }
+button.primary { background: var(--acc); color: var(--on-acc); box-shadow: 0 6px 16px rgba(87,201,138,0.22); }
+button.ghost { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.chip.on { background: var(--acc); color: var(--on-acc); }
+.chip.no { background: rgba(240,138,122,0.14); border: none; color: #F4A99C; }
+input[type=number], input[type=time], input[type=text], textarea, select { background: var(--field); border-color: var(--line); border-radius: 12px; }
+.bar { background: var(--field); height: 10px; border-radius: 5px; }
+.bar i { background: linear-gradient(90deg, var(--acc), #86E0B0); border-radius: 5px; }
+.item { border-top-color: rgba(255,255,255,0.06); }
+#rtbar { background: var(--acc); color: var(--on-acc); border-radius: 999px; padding: 14px 18px; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+#modal { background: rgba(4,8,16,.6); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+#modal > div { border-radius: 24px 24px 0 0; box-shadow: 0 -10px 40px rgba(0,0,0,.4); }
+.simg td button { background: var(--field); border-radius: 10px; }
+.rtp { border: none; box-shadow: var(--shadow), inset 3px 0 0 var(--acc); }
 </style>
 </head>
 <body>
@@ -1555,7 +1585,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() +
-    '<div class="muted small">HealthLog v2.2 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.3 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
