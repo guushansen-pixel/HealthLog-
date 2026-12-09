@@ -13,7 +13,7 @@ import android.webkit.JavascriptInterface;
  *
  * GEMEINSAME DATEI: Original in health-logger\android-src\HealthOsBridge.java,
  * Kopien in koerper-labor, gym-coach, reha-coach, breathe-well,
- * sehkraft-trainer, lichtblick, sorgen-kompass. Aenderungen ueberall
+ * sehkraft-trainer, lichtblick, sorgen-kompass, morgenblatt. Aenderungen ueberall
  * nachziehen. Der Wrapper braucht im Manifest
  * <queries><package android:name="com.daniel.healthlog" /></queries>.
  */

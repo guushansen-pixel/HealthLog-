@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4 (code 20) – 2026-12-09
+
+- Tagesbericht: **Morgenblatt** liefert jetzt mit (Zeile MORGENBLATT: Ausgabe, durchgelesen, Minuten, gelesene Artikel).
+
 ## 2.1 (code 17) – 2026-12-06
 
 - **Woche durchspielen** (Abendkarte „Morgen früh“ und „Was hilft?“ → „Wie gut trifft die Prognose?“): die nächsten 7 Abende planen – je Hebel und Abend ✓ machen, ✗ lassen oder leer = wie sonst – und sehen, wohin HRV, Readiness und Schlaf Nacht für Nacht laufen. Zwei Pläne A und B gegen „wie immer“ (gestrichelt), Vorlagen „wie letzte Woche“ und „alles gut“, Wochenschnitt mit Abstand zu „wie immer“. „Für Claude kopieren“ liefert den Block WOCHENPLAN-SIMULATION.
