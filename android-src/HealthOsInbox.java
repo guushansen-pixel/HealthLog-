@@ -40,6 +40,9 @@ import java.util.Map;
  * (date, json) aus der Datei, die die Web-App per publishHistory schreibt;
  * selectionArgs[0] = erstes Datum (optional).
  *
+ * Seit v2.5 (Tagesform in Morgenblatt): query .../oura liefert eine Zeile "json"
+ * mit den kompakten Oura-Werten der letzten 15 Naechte (OuraClient.morning).
+ *
  * Seit v1.5 (gemeinsame Sicherung, BackupHub.java): .../backup/<paket>
  * openFile "w" schreibt, "r" liest die Sicherung; insert .../done uebernimmt
  * sie, insert .../restored loescht die Vormerkung, query .../pending hat eine
@@ -202,6 +205,12 @@ public class HealthOsInbox extends ContentProvider {
                 java.util.Collections.sort(keys);
                 for (String k : keys) m.addRow(new Object[] { k, days.get(k).toString() });
             } catch (Exception e) { android.util.Log.w("HealthOsInbox", "history", e); }
+            return m;
+        }
+        if (c != null && u != null && "oura".equals(u.getLastPathSegment())) {
+            check(c);   // seit v2.5: Tagesform fuer Morgenblatt, frisch von Oura (OuraClient.morning)
+            MatrixCursor m = new MatrixCursor(new String[] { "json" });
+            m.addRow(new Object[] { OuraClient.morning(c) });
             return m;
         }
         if (c == null || u == null || !"status".equals(u.getLastPathSegment())) return null;

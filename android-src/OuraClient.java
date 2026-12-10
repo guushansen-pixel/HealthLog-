@@ -294,12 +294,68 @@ final class OuraClient {
     }
 
     /** Alle ENDPOINTS von start bis end (JJJJ-MM-TT) als {endpoint: [records], from, to}. Fehler: {error}. */
-    static String fetch(Context c, String start, String end) {
+    static String fetch(Context c, String start, String end) { return fetch(c, start, end, ENDPOINTS); }
+
+    /**
+     * Seit v2.5 (Tagesform in Morgenblatt): kompakte Werte der letzten 15 Naechte
+     * {at, days:{JJJJ-MM-TT:{readiness, schlafscore, schlaf_h, hrv, ruhepuls, temp_abw,
+     * bett_start, aufwachen}}} oder {error}. Frisch von Oura, 10 Minuten zwischengespeichert.
+     */
+    static synchronized String morning(Context c) {
+        SharedPreferences mp = c.getSharedPreferences("oura_morning", Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        String cached = mp.getString("json", null);
+        if (cached != null && now - mp.getLong("at", 0) < 10L * 60 * 1000) return cached;
+        try {
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT);
+            String end = f.format(new java.util.Date(now + 24L * 3600 * 1000)), start = f.format(new java.util.Date(now - 15L * 24 * 3600 * 1000));
+            JSONObject raw = new JSONObject(fetch(c, start, end, new String[] { "sleep", "daily_sleep", "daily_readiness" }));
+            if (raw.has("error")) return raw.toString();
+            JSONObject days = new JSONObject();
+            JSONArray sl = raw.optJSONArray("sleep");
+            java.util.Map<String, JSONObject> main = new java.util.HashMap<>();
+            for (int i = 0; sl != null && i < sl.length(); i++) {
+                JSONObject s = sl.getJSONObject(i);
+                if (!"long_sleep".equals(s.optString("type")) || s.optString("day").isEmpty()) continue;
+                JSONObject m = main.get(s.optString("day"));
+                if (m == null || s.optInt("total_sleep_duration") > m.optInt("total_sleep_duration")) main.put(s.optString("day"), s);
+            }
+            for (java.util.Map.Entry<String, JSONObject> e : main.entrySet()) {
+                JSONObject s = e.getValue(), d = day(days, e.getKey());
+                d.put("schlaf_h", Math.round(s.optInt("total_sleep_duration") / 360.0) / 10.0);
+                if (!s.isNull("average_hrv")) d.put("hrv", s.optInt("average_hrv"));
+                if (!s.isNull("lowest_heart_rate")) d.put("ruhepuls", s.optInt("lowest_heart_rate"));
+                String bs = s.optString("bedtime_start"), be = s.optString("bedtime_end");
+                if (bs.length() >= 16) d.put("bett_start", bs.substring(11, 16));
+                if (be.length() >= 16) d.put("aufwachen", be.substring(11, 16));
+            }
+            JSONArray r = raw.optJSONArray("daily_readiness");
+            for (int i = 0; r != null && i < r.length(); i++) { JSONObject x = r.getJSONObject(i); JSONObject d = day(days, x.optString("day"));
+                if (!x.isNull("score")) d.put("readiness", x.optInt("score"));
+                if (!x.isNull("temperature_deviation")) d.put("temp_abw", Math.round(x.optDouble("temperature_deviation") * 100) / 100.0); }
+            JSONArray ds = raw.optJSONArray("daily_sleep");
+            for (int i = 0; ds != null && i < ds.length(); i++) { JSONObject x = ds.getJSONObject(i); if (!x.isNull("score")) day(days, x.optString("day")).put("schlafscore", x.optInt("score")); }
+            String out = new JSONObject().put("at", now).put("days", days).toString();
+            mp.edit().putString("json", out).putLong("at", now).apply();
+            return out;
+        } catch (Exception e) {
+            Log.w(TAG, "morning", e);
+            return cached != null ? cached : "{\"error\":\"Fehler\"}";
+        }
+    }
+
+    private static JSONObject day(JSONObject days, String d) throws Exception {
+        JSONObject o = days.optJSONObject(d);
+        if (o == null) { o = new JSONObject(); days.put(d, o); }
+        return o;
+    }
+
+    static String fetch(Context c, String start, String end, String[] eps) {
         JSONObject out = new JSONObject();
         try {
             lastGetErr = ""; lastPostErr = "";
             out.put("from", start).put("to", end);
-            for (String ep : ENDPOINTS) {
+            for (String ep : eps) {
                 JSONArray all = new JSONArray();
                 String next = null;
                 int pages = 0;

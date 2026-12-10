@@ -91,3 +91,5 @@ v2.2 (code 18, 2026-12-06): Studien mit Automatik (`ST_AUTO`, bisher `bw_res_abe
 v2.3 (code 19, 2026-12-07): **Design 2026** (gemeinsame Grundlage aus Breathe Well 2.9, Akzent Grün `--acc: #57C98A`, `--on-acc`). Nur ein CSS-Block am Ende von <style>, der Tokens und Bausteine überschreibt (Nachtblau mit Lichtschein, Karten ohne Rahmen mit Schatten, Pillen-Chips, Protein-Balken als Verlauf, Modal mit Blur). Aufbau unverändert. Im Browser geprüft.
 
 v2.4 (code 20, 2026-12-09): Morgenblatt liefert in den Tagesbericht (`HOS_APPS` um `com.daniel.morgenblatt` ergänzt; Block MORGENBLATT mit JSON, siehe Debrief-Skill). Sonst unverändert.
+
+v2.5 (code 21, 2026-12-10): Briefkasten-Pfad `query …/oura` (HealthOsInbox, Signatur-Check) ruft `OuraClient.morning` auf: sleep/daily_sleep/daily_readiness der letzten 15 Tage, kompakt je Tag {readiness, schlafscore, schlaf_h, hrv, ruhepuls, temp_abw, bett_start, aufwachen}, 10 min Cache in Prefs `oura_morning`. Abnehmer: Morgenblatt 2.4 (Tagesform). Am Gerät ungetestet.

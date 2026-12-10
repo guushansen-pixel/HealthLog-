@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.5 (code 21) – 2026-12-10
+
+- **Tagesform für Morgenblatt**: Der Briefkasten beantwortet `…/oura` mit den Oura-Werten der letzten 15 Nächte (Readiness, Schlaf, HRV, Ruhepuls, Temperatur), frisch von Oura geholt und 10 Minuten zwischengespeichert. Nur für Apps mit Daniels Signatur.
+
 ## 2.4 (code 20) – 2026-12-09
 
 - Tagesbericht: **Morgenblatt** liefert jetzt mit (Zeile MORGENBLATT: Ausgabe, durchgelesen, Minuten, gelesene Artikel).
