@@ -42,7 +42,7 @@ textarea { min-height: 60px; resize: vertical; }
 .item > div.grow { flex: 1; }
 .item b { white-space: nowrap; }
 details summary { color: var(--muted); font-size: 13px; padding: 4px 0; }
-.nav { display: flex; gap: 8px; } .nav button { flex: 1; }
+.nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; } .nav button { min-width: 0; padding-left: 4px; padding-right: 4px; }
 #modal { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.6); display: flex; align-items: flex-end; justify-content: center; }
 #modal[hidden] { display: none; }
 #rtbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--sab) + 12px); z-index: 10; width: calc(100% - 28px); max-width: 532px;
@@ -149,7 +149,7 @@ const FLAGS = [
   ['flohsamen', 'Flohsamen', true], ['supps_ok', 'Supps', true], ['meditation_ok', 'Meditation', true],
   ['reveri_ok', 'Reveri', true], ['atmung_ok', 'Atmung', true], ['lesen_ok', 'Gestern Abend gelesen', true],
   ['alkohol', 'Alkohol', true], ['abends_gearbeitet', 'Abends gearbeitet', true],
-  ['handy_draussen', 'Handy draußen', false], ['experiment_ok', 'Experiment umgesetzt', false]];
+  ['handy_draussen', 'Handy draußen', false], ['fett_tag', 'Fett-Tag', false], ['experiment_ok', 'Experiment umgesetzt', false]];
 const TRAINING = ['Tag A', 'Tag B', '4x4', 'Padel', 'Ruhetag'];
 const ME_TIME = [0, 30, 60, 90, 120, 150, 180];
 
@@ -176,6 +176,7 @@ function dayJson(d) {
   if (m.length) {
     j.mahlzeiten = m.map(x => ({ zeit: x.zeit, was: x.was, protein_g: +x.protein_g || 0 }));
     j.protein_g = proteinSum(d); j.fastenende = m[0].zeit; j.letzte_mahlzeit = m[m.length - 1].zeit;
+    if (typeof fiberDay === 'function') { const f = fiberDay(d); if (f.known === f.meals) j.ballaststoffe_g = Math.round(f.g); }
   }
   FLAGS.forEach(f => { if (d[f[0]] !== undefined) j[f[0]] = !!d[f[0]]; });
   ['gewicht', 'stress_n', 'energie_n', 'me_time_min', 'ellbogen_n', 'padel_min'].forEach(k => { if (isSet(d[k])) j[k] = +d[k]; });
@@ -190,6 +191,7 @@ function logText(d, ziel) {
   if (j.mahlzeiten) {
     L.push('Protein: ' + j.protein_g + ' g (Untergrenze ' + ziel + ')');
     L.push('Mahlzeiten: ' + j.mahlzeiten.map(m => m.zeit + ' ' + m.was + ' ' + m.protein_g + ' g').join('; '));
+    if (j.ballaststoffe_g != null) L.push('Ballaststoffe: ca. ' + j.ballaststoffe_g + ' g (geschätzt' + (d.flohsamen === true ? ', inkl. Flohsamen' : '') + ')');
   }
   const ja = FLAGS.filter(f => d[f[0]] === true).map(f => f[1]), nein = FLAGS.filter(f => d[f[0]] === false).map(f => f[1]);
   if (ja.length) L.push('Ja: ' + ja.join(', '));
@@ -276,7 +278,7 @@ function metricsFromText(text, fallbackDate) {
   for (const b of parseBlocks(text)) {
     const j = b.json, date = j.datum || j.date || fallbackDate;
     if (b.kind === 'GYMCOACH') {
-      if (j.type === 'cardio') { add(date, 'cardio_min', +j.durationMin || 0); put(date, 'cardio', true); }
+      if (j.type === 'cardio') { add(date, 'cardio_min', +j.durationMin || 0); put(date, 'cardio', true); if (/4\s*[x×]\s*4/i.test(b.head + ' ' + (j.name || ''))) put(date, 'cardio_4x4', true); }
       else { const mm = b.head.match(/\|\s*(\d+)\s*min/); add(date, 'gym_n', 1); if (mm) add(date, 'gym_min', +mm[1]); put(date, 'kraft', true); }
       continue;
     }
@@ -322,7 +324,7 @@ const HABITS = [
   ['reha_ok', 'Ellbogen-Reha', r => r.reha_ok], ['lb_abend', 'Lichtblick abends', r => r.lb_abend], ['stress_uebung', 'Stress-Übung', r => r.stress_uebung],
   ['protein_ok', 'Protein erreicht', r => r.protein_ok], ['koffein_spaet', 'Kaffee ab 14 Uhr', r => r.koffein_spaet], ['arbeit_spaet', 'Arbeitsende nach 19 Uhr', r => r.arbeit_spaet],
   ['me_time', 'Me-Time ≥ 60 min', r => r.me_time], ['experiment_ok', 'Experiment umgesetzt', r => r.experiment_ok],
-  ['essen_spaet', 'Letzte Mahlzeit ab 20 Uhr', r => r.essen_spaet], ['bett_spaet', 'Ins Bett nach 23:30 (Oura)', r => r.bett_spaet],
+  ['essen_spaet', 'Letzte Mahlzeit ab 20 Uhr', r => r.essen_spaet], ['fett_tag', 'Fett-Tag', r => r.fett_tag], ['ballast_ok', 'Ballaststoffe ≥ 30 g', r => r.ballast_ok], ['bett_spaet', 'Ins Bett nach 23:30 (Oura)', r => r.bett_spaet],
 ];
 // [Feld, Name, besser: +1 hoeher / -1 niedriger, lag, Einheit]
 const OUTCOMES = [
@@ -343,6 +345,7 @@ function dayRow(d, met, ziel) {
     const t = d.training_typ;
     if (t) { r.kraft = r.kraft || t === 'Tag A' || t === 'Tag B'; r.cardio = r.cardio || t === '4x4'; r.padel = t === 'Padel'; r.trainingsfrei = t === 'Ruhetag'; }
     if ((d.mahlzeiten || []).length) r.protein_ok = proteinSum(d) >= ziel;
+    if (r.ballaststoffe_g != null) r.ballast_ok = r.ballaststoffe_g >= 30;
     if (isSet(d.koffein_zuletzt)) r.koffein_spaet = d.koffein_zuletzt >= '14:00';
     if (isSet(d.arbeitsende)) r.arbeit_spaet = d.arbeitsende > '19:00';
     const ms = mealsSorted(d); if (ms.length) r.essen_spaet = ms[ms.length - 1].zeit >= '20:00';
@@ -735,6 +738,7 @@ function ouraSync(force) {
   if (ouraBusy) { ouraMsg = 'Hole Oura-Daten …'; rerender(); }
 }
 let ouraDraft = { id: '', sec: '' };   // Eingaben ueberleben App-Wechsel (Kopieren aus dem Browser)
+function renderHere() { render((location.hash || '#home').slice(1) || 'home'); }
 function rerender() { const h = (location.hash || '#home').slice(1); if (h === 'home' || h === 'settings' || h === '') render(h || 'home'); }
 window.hlOuraDone = (kind, ok, err) => {
   if (kind === 'login') { ouraMsg = ok ? 'Mit Oura verbunden.' : 'Anmeldung: ' + err; if (ok) { db.oura.last = 0; ouraSync(true); } rerender(); return; }
@@ -835,6 +839,11 @@ function historyJson(inboxOf) {
       const x = out[dt] || (out[dt] = { row: {} });
       (x.apps = x.apps || {})[pkg] = { text: stripJson(ib[pkg].text), at: ib[pkg].at || 0 };
     }
+  }
+  if (typeof wkText === 'function') for (let i = 0; i < 8; i++) {
+    const so = addDays(wkMonday(today()), 6 - 7 * i); if (so > today()) continue;
+    const mo = addDays(so, -6); if (!Object.keys(db.days).some(dt => dt >= mo && dt <= so)) continue;
+    const x = out[so] || (out[so] = { row: {} }); x.week = { kw: isoWeek(mo), from: mo, to: so, text: wkText(mo) };
   }
   const st = activeStudy();
   if (st) { const x = out[today()] || (out[today()] = { row: {} }); x.study = { id: st.id, name: st.name, start: st.start, days: st.days, plan: st.plan, auto: st.auto || null }; }
@@ -1176,7 +1185,11 @@ const ACT = {
   next() { if (cur < today()) { cur = addDays(cur, 1); follow = cur === today(); render('home'); } },
   flag(k) { mut(d => { const v = cycle(d[k]); if (v === undefined) delete d[k]; else d[k] = v; }); },
   allno() { mut(d => FLAGS.forEach(f => { if (f[2] && d[f[0]] === undefined) d[f[0]] = false; })); },
-  tpl(i) { const t = db.settings.vorlagen[+i]; if (t) mut(d => d.mahlzeiten.push({ zeit: nowHM(), was: t.was, protein_g: t.g })); },
+  tpl(i) { const t = db.settings.vorlagen[+i]; if (t) mut(d => d.mahlzeiten.push(Object.assign({ zeit: nowHM(), was: t.was, protein_g: t.g }, typeof t.b === 'number' ? { ballast_g: t.b } : {}))); },
+  eout(v) { insOut = v; render('essen'); },
+  wksel(v) { wkSel = v; render('woche'); },
+  wkopen(v) { wkSel = v; location.hash = 'woche'; },
+  wkcopy(v, el) { copyText(wkText(wkSel), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; }); },
   meal(i) { mealDialog(+i); },
   newmeal() { mealDialog(-1); },
   photo() { photoDialog(); },
@@ -1240,6 +1253,8 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target, k = el.dataset && el.dataset.f; if (!k) return;
   if (k === 'ziel') { const v = +el.value; if (v > 0) { db.settings.ziel = v; store(K.set, db.settings); } return; }
+  if (k === 'flohB') { const v = +String(el.value).replace(',', '.'); if (v >= 0 && v < 40) { db.settings.flohB = v; store(K.set, db.settings); } return; }
+  if (k.startsWith('tplb:')) { const t = db.settings.vorlagen[+k.slice(5)], v = String(el.value).trim(); if (t) { if (v === '') delete t.b; else if (+v.replace(',', '.') >= 0) t.b = +v.replace(',', '.'); store(K.set, db.settings); } return; }
   const d = db.days[cur] || (db.days[cur] = emptyDay(cur));
   let v = el.value.trim();
   if (el.type === 'number') v = v === '' ? '' : +v.replace(',', '.');
@@ -1259,6 +1274,7 @@ function mealDialog(i) {
     '<label class="f">Was</label><input type="text" id="m-was" value="' + esc(m.was) + '">' +
     '<div class="row"><div class="grow"><label class="f">Protein (g)</label><input type="number" id="m-g" inputmode="decimal" value="' + esc(m.protein_g) + '"></div>' +
     '<div class="grow"><label class="f">Uhrzeit</label><input type="time" id="m-zeit" value="' + esc(m.zeit) + '"></div></div>' +
+    '<label class="f">Ballaststoffe (g, optional)</label><input type="number" class="short" id="m-b" inputmode="decimal" value="' + (typeof m.ballast_g === 'number' ? m.ballast_g : '') + '">' +
     (i < 0 ? '<label class="row" style="margin-top:10px"><input type="checkbox" id="m-tpl" style="width:auto"> <span>als Vorlage merken</span></label>' : '') +
     '<div id="m-msg" class="small bad"></div><div class="btns">' + (i >= 0 ? '<button id="m-del" class="ghost bad">Löschen</button>' : '') +
     '<button class="ghost" id="m-x">Abbrechen</button><button class="primary" id="m-ok">Speichern</button></div>', box => {
@@ -1267,10 +1283,15 @@ function mealDialog(i) {
     box.querySelector('#m-ok').onclick = () => {
       const was = $('m-was').value.trim(), g = +String($('m-g').value).replace(',', '.'), zeit = $('m-zeit').value || nowHM();
       if (!was || !(g >= 0) || $('m-g').value === '') { $('m-msg').textContent = 'Bitte Name und Protein in Gramm angeben.'; return; }
-      const tpl = i < 0 && $('m-tpl').checked;
+      const tpl = i < 0 && $('m-tpl').checked, bs = String($('m-b').value).trim(), b = bs === '' ? null : +bs.replace(',', '.');
+      const extra = b != null && b >= 0 ? { ballast_g: Math.round(b * 10) / 10 } : {};
       closeModal();
-      if (tpl) { db.settings.vorlagen.push({ was, g }); store(K.set, db.settings); }
-      mut(x => { if (i >= 0) x.mahlzeiten[i] = { zeit, was, protein_g: g }; else x.mahlzeiten.push({ zeit, was, protein_g: g }); });
+      if (tpl) { db.settings.vorlagen.push(Object.assign({ was, g }, extra.ballast_g != null ? { b: extra.ballast_g } : {})); store(K.set, db.settings); }
+      mut(x => {
+        const nm = Object.assign({}, i >= 0 ? x.mahlzeiten[i] : {}, { zeit, was, protein_g: g }, extra);
+        if (b == null) delete nm.ballast_g;
+        if (i >= 0) x.mahlzeiten[i] = nm; else x.mahlzeiten.push(nm);
+      });
     };
   });
 }
@@ -1400,6 +1421,7 @@ function photoDraw() {
     (r.food != null && foldTxt(r.name) !== foldTxt(FOODS[r.food][0]) ? '<div class="muted small">erkannt: ' + esc(r.name) + '</div>' : '') + '</div>').join('');
   h += '<button class="block ghost small" id="ph-add">+ Lebensmittel von Hand</button>';
   if (st.rows.length) h += '<div class="row" style="margin-top:10px"><span class="grow">Zusammen</span><span class="big">' + Math.round(tot) + ' g</span></div>' +
+    '<div class="muted small">Ballaststoffe etwa ' + Math.round(st.rows.reduce((s, r) => s + rowFiber(r), 0)) + ' g' + (photoFett(st.rows) ? ' · zählt als Fett-Tag' : '') + '</div>' +
     '<div class="muted small">Grobe Schätzung (etwa ±25 %): Mengen nach Augenmaß, Protein aus der eingebauten Tabelle.</div>';
   h += '<div class="btns"><button class="ghost" id="ph-x">Abbrechen</button><button class="primary" id="ph-ok"' + (st.rows.some(r => r.food != null) ? '' : ' disabled') + '>Eintragen</button></div>';
   box.innerHTML = h;
@@ -1416,10 +1438,98 @@ function photoDraw() {
   q('#ph-ok').onclick = () => {
     const rows = st.rows.filter(r => r.food != null); if (!rows.length) return;
     const was = rows.map(r => FOODS[r.food][0].replace(/ \(.*\)$/, '') + ' ' + r.g + ' g').join(', '), g = Math.round(rows.reduce((s, r) => s + rowProtein(r), 0));
+    const fib = Math.round(rows.reduce((s, r) => s + rowFiber(r), 0) * 10) / 10, fett = photoFett(rows);
     photoState = null; closeModal();
-    mut(d => d.mahlzeiten.push({ zeit: nowHM(), was: (st.img ? '📷 ' : '') + was, protein_g: g }));
+    mut(d => { d.mahlzeiten.push({ zeit: nowHM(), was: (st.img ? '📷 ' : '') + was, protein_g: g, ballast_g: fib }); if (fett && d.fett_tag === undefined) d.fett_tag = true; });
   };
 }
+
+// ---------------------------------------------------------------- Essen (2.7)
+// Ballaststoffe und Fett-Tage nach den Feldern des Wochenchecks (ballaststoffe_g, fett_tag,
+// flohsamen). Ballaststoffe sind eine Schaetzung: aus dem Essensfoto (Tabelle unten), aus
+// Vorlagen mit eingetragenem Wert und dem Flohsamen-Loeffel. In den Export geht die Summe nur,
+// wenn jede Mahlzeit des Tages einen Wert hat – sonst schaetzt der Chat wie bisher.
+// Ballaststoffe g je 100 g (uebliche Zubereitung), Lebensmittel ohne Eintrag: 0.
+const FOOD_FIBER = { 'Linsen (gekocht)': 8, 'Kichererbsen (gekocht)': 7.6, 'Bohnen (gekocht)': 6.4, 'Edamame': 5.2, 'Erbsen': 5, 'Tofu': 1, 'Tempeh': 5,
+  'Haferflocken': 10, 'Müsli': 7, 'Brot': 6, 'Brötchen': 3, 'Toast': 3, 'Nudeln (gekocht)': 1.8, 'Reis (gekocht)': 0.4, 'Kartoffeln': 2, 'Pommes': 3,
+  'Quinoa (gekocht)': 2.8, 'Couscous (gekocht)': 2.5, 'Pizza': 2, 'Döner': 2, 'Burger': 1.5, 'Wrap': 2, 'Brokkoli': 3, 'Spinat': 2.2, 'Pilze': 2,
+  'Gemüse': 2.5, 'Salat': 1.5, 'Tomaten': 1.2, 'Gurke': 0.5, 'Avocado': 6.7, 'Obst': 2.4, 'Nüsse': 7, 'Mandeln': 12.5, 'Erdnussbutter': 6, 'Erdnüsse': 8,
+  'Chiasamen': 34, 'Hummus': 6, 'Soße': 0.5, 'Suppe': 1.5, 'Kuchen / Gebäck': 1.5, 'Schokolade': 5, 'Proteinriegel': 8 };
+// Fett-Tag wie im Skill health-os-debrief: Wurst/Schinken, viel Kaese (ab etwa 60 g oder ein Kaesegericht),
+// Butter als Belag. Doener, frisches Fleisch, Putenaufschnitt und Skyr zaehlen ausdruecklich nicht.
+const FOOD_FETT = ['Salami / Wurst', 'Kochschinken', 'Pizza'], FOOD_KAESE = ['Käse', 'Mozzarella', 'Feta', 'Parmesan'];
+function photoFett(rows) {
+  const ok = rows.filter(r => r.food != null), name = r => FOODS[r.food][0];
+  return ok.some(r => FOOD_FETT.indexOf(name(r)) >= 0) || ok.filter(r => FOOD_KAESE.indexOf(name(r)) >= 0).reduce((s, r) => s + r.g, 0) >= 60;
+}
+const rowFiber = r => r.food == null ? 0 : (FOOD_FIBER[FOODS[r.food][0]] || 0) * r.g / 100;
+const BALLAST_ZIEL = 30;
+function flohB() { return +db.settings.flohB > 0 ? +db.settings.flohB : 6; }
+/** Ballaststoffe eines Tages: {g, known, meals} – known = Mahlzeiten mit Wert. */
+function fiberDay(d) {
+  const ms = (d && d.mahlzeiten) || [], known = ms.filter(m => typeof m.ballast_g === 'number');
+  const g = known.reduce((s, m) => s + m.ballast_g, 0) + (d && d.flohsamen === true ? flohB() : 0);
+  return { g, known: known.length, meals: ms.length };
+}
+/** Woche bis einschliesslich end (7 Tage): Kennzahlen wie im Wochencheck. */
+function essenWeek(end) {
+  const ds = Array.from({ length: 7 }, (_, i) => addDays(end, i - 6)), z = db.settings.ziel, od = db.oura.days || {};
+  const P = [], B = [], fen = [], gap = []; let pOk = 0, floh = 0, fett = 0, alk = 0, eintr = 0, bEst = 0;
+  for (const dt of ds) {
+    const d = db.days[dt]; if (!d) continue;
+    const j = dayJson(d); if (Object.keys(j).length > 1) eintr++;
+    if (j.protein_g != null) { P.push(j.protein_g); if (j.protein_g >= z) pOk++; }
+    if (j.ballaststoffe_g != null) B.push(j.ballaststoffe_g); else { const f = fiberDay(d); if (f.known) bEst++; }
+    if (j.flohsamen) floh++; if (j.fett_tag) fett++; if (j.alkohol) alk++;
+    if (j.fastenende && j.letzte_mahlzeit) {
+      const h = t => +t.slice(0, 2) + t.slice(3, 5) / 60; fen.push(h(j.letzte_mahlzeit) - h(j.fastenende));
+      const nx = od[addDays(dt, 1)];
+      if (nx && nx.bett_start) { let b = h(nx.bett_start); if (b < 12) b += 24; gap.push(b - h(j.letzte_mahlzeit)); }
+    }
+  }
+  const av = a => a.length ? mean(a) : null;
+  return { from: ds[0], to: end, eintr, protein: av(P), pOk, pN: P.length, ballast: av(B), bN: B.length, bEst, floh, fett, alk, fenster: av(fen), abstand: av(gap) };
+}
+const E_HABITS = ['protein_ok', 'ballast_ok', 'flohsamen', 'fett_tag', 'essen_spaet', 'alkohol'];
+const E_OUTS = ['hrv', 'readiness', 'schlaf_h', 'latenz_min', 'ruhepuls'];
+function hhmm(h) { if (h == null) return '–'; const m = Math.round(h * 60); return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0'); }
+function viewEssen() {
+  const w = essenWeek(today()), v = essenWeek(addDays(today(), -7)), z = db.settings.ziel;
+  const cmp = (a, b, unit, dig) => a == null ? '–' : (dig ? f1(a) : Math.round(a)) + unit + (b != null ? ' <span class="muted small">(davor ' + (dig ? f1(b) : Math.round(b)) + ')</span>' : '');
+  let h = '<div class="card"><h2>Letzte 7 Tage</h2>' +
+    '<div class="item"><div class="grow">Protein Ø</div><b>' + cmp(w.protein, v.protein, ' g') + '</b></div>' +
+    '<div class="item"><div class="grow">Tage ab ' + z + ' g</div><b>' + w.pOk + '/' + w.pN + '</b></div>' +
+    '<div class="item"><div class="grow">Ballaststoffe Ø<div class="muted small">Richtwert ' + BALLAST_ZIEL + ' g · ' + (w.bN ? w.bN + ' Tage vollständig geschätzt' : 'noch kein Tag vollständig') + (w.bEst ? ', ' + w.bEst + ' teilweise' : '') + '</div></div><b>' + cmp(w.ballast, v.ballast, ' g') + '</b></div>' +
+    '<div class="item"><div class="grow">Flohsamen</div><b>' + w.floh + '/7</b></div>' +
+    '<div class="item"><div class="grow">Fett-Tage<div class="muted small">Wurst, viel Käse oder Butter</div></div><b>' + w.fett + '/7</b></div>' +
+    '<div class="item"><div class="grow">Alkohol</div><b>' + w.alk + '/7</b></div>' +
+    '<div class="item"><div class="grow">Essfenster Ø<div class="muted small">erste bis letzte Mahlzeit</div></div><b>' + hhmm(w.fenster) + ' h</b></div>' +
+    '<div class="item"><div class="grow">Letzte Mahlzeit bis Bett Ø<div class="muted small">Bettzeit von Oura</div></div><b>' + hhmm(w.abstand) + ' h</b></div>' +
+    '<div class="muted small" style="margin-top:6px">Dieselben Kennzahlen wie im Wochencheck. Ballaststoffe zählen nur an Tagen, an denen jede Mahlzeit einen Wert hat (Foto oder Vorlage mit Ballaststoffen).</div></div>';
+  // Essen und Naechte
+  archiveInbox();
+  const rows = rowsAll(db.days, db.metrics, z), hs = HABITS.filter(x => E_HABITS.indexOf(x[0]) >= 0);
+  const outs = OUTCOMES.filter(o => E_OUTS.indexOf(o[0]) >= 0 && Object.keys(rows).some(dt => typeof rows[dt][o[0]] === 'number'));
+  h += '<div class="card"><h2>Essen und deine Nächte</h2>';
+  if (!outs.length) h += '<div class="muted small">Braucht Oura-Werte (Einstellungen → Oura).</div>';
+  else {
+    if (!insOut || !outs.some(o => o[0] === insOut)) insOut = outs[0][0];
+    const o = OUTCOMES.find(x => x[0] === insOut);
+    h += '<div class="chips">' + outs.map(x => '<button class="chip' + (x[0] === insOut ? ' on' : '') + '" data-a="eout" data-v="' + x[0] + '">' + esc(x[1].replace(' (Oura)', '')) + '</button>').join('') + '</div>';
+    const res = hs.map(x => compare(rows, x, o, 6)).filter(Boolean).sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+    if (!res.length) h += '<div class="muted small" style="margin-top:8px">Noch zu wenige Tage: je Seite mindestens 6.</div>';
+    else h += res.map(r => {
+      const few = Math.min(r.nWith, r.nWithout) < 10, strong = Math.abs(r.d) >= 0.3 && !few, cls = !strong ? 'muted' : r.better ? 'good' : 'bad';
+      return '<div class="item"><div class="grow">' + esc(r.label) + '<div class="muted small">mit ' + f1(r.with) + esc(o[4]) + ' (' + r.nWith + ') · ohne ' + f1(r.without) + esc(o[4]) + ' (' + r.nWithout + ')' + (few ? ' · unter 10 je Seite' : '') + '</div></div>' +
+        '<b class="' + cls + '">' + (Math.abs(r.d) >= 0.3 ? (r.diff > 0 ? '▲ ' : '▼ ') + f1(Math.abs(r.diff)) : 'kaum') + '</b></div>';
+    }).join('');
+    h += '<div class="muted small" style="margin-top:8px">Verglichen wird die Nacht nach dem Tag. Unter 10 Tagen je Seite ist das Rauschen (Regel aus dem Wochencheck) – dann grau. Sicher klärt es nur eine Studie im Studienlabor.</div>';
+  }
+  h += '</div>';
+  h += '<div class="card"><h2>Ballaststoffe einstellen</h2><label class="f" style="margin-top:0">Flohsamen-Portion zählt als (g Ballaststoffe)</label><input type="number" class="short" inputmode="decimal" data-f="flohB" value="' + flohB() + '">' +
+    '<div class="muted small" style="margin-top:6px">Ein gehäufter Esslöffel Flohsamenschalen (etwa 7–8 g) hat rund 6 g Ballaststoffe. Bei den Vorlagen (Einstellungen) kannst du je Vorlage Ballaststoffe eintragen.</div></div>';
+  view.innerHTML = h;
+};
 
 // ---------------------------------------------------------------- Koerper-Alter (2.6)
 // Jeder Bereich vergleicht einen Messwert mit veroeffentlichten Altersnormen und liefert
@@ -1491,24 +1601,24 @@ const KA_AREAS = [
   { id: 'gefaesse', name: 'Gefäße', icon: '🫀', what: 'Gefäßalter von Oura (Pulswellen am Finger)',
     src: 'Oura schätzt das Gefäßalter aus der Pulswellengeschwindigkeit, die der Ring nachts misst. Oura veröffentlicht keine Fehlerspanne; angenommen sind ± 4 Jahre. Gezeigt wird der Median der letzten 30 Tage.',
     help: 'Die Pulswellengeschwindigkeit sinkt in Studien vor allem mit Ausdauertraining, weniger Salz und gutem Blutdruck.',
-    calc(asOf) {
-      const r = kaOura('gefaessalter', asOf, 30, 5); if (!r) return null;
+    calc(asOf, sex, have, win) {
+      const r = kaOura('gefaessalter', asOf, win || 30, win ? 3 : 5); if (!r) return null;
       return { age: r.v, lo: r.v - 4, hi: r.v + 4, val: 'Oura-Gefäßalter ' + Math.round(r.v) + ' (' + r.n + ' Tage)', date: r.date };
     } },
   { id: 'fitness', name: 'Fitness', icon: '🚴', what: 'VO₂max von Oura',
     src: 'HUNT-Fitnessstudie (NTNU, Nes et al.): mittlere VO₂max je Altersgruppe, Männer 54 (20er) · 47 (40er) · 42 (50er) · 39 (60er), Frauen 43 · 38 · 34 · 31 ml/kg/min. Fitness-Alter = Alter, für das dein Wert der Durchschnitt wäre. Die Uhr-/Ring-Schätzung liegt oft ± 3 daneben.',
     help: 'Die VO₂max ist der Wert, der sich am stärksten trainieren lässt: 4×4-Intervalle (4 min hart, 3 min locker) heben sie in Studien der HUNT-Gruppe in 8–10 Wochen um etwa 5–10 %.',
-    calc(asOf, sex) {
-      const r = kaOura('vo2max', asOf, 90, 1); if (!r) return null;
+    calc(asOf, sex, have, win) {
+      const r = kaOura('vo2max', asOf, win || 90, 1); if (!r) return null;
       const t = KA_VO2[sex] || KA_VO2.m, age = kaInterp(t, r.v);
       return { age, lo: Math.min(age, kaInterp(t, r.v + 3)), hi: Math.max(age, kaInterp(t, r.v - 3)), val: 'VO₂max ' + kaN1(r.v) + ' ml/kg/min', date: r.date };
     } },
   { id: 'hrv', name: 'Herz-Rhythmus', icon: '〰️', what: 'nächtliche HRV von Oura (nur wenn kein Gefäßalter da ist)',
     src: 'Nächtliche HRV (RMSSD) von 510 000 Ring-Nutzern (Ultrahuman 2026): Männer im Mittel 52 ms in den 20ern und 36 ms in den 60ern, Frauen 46 und 32 ms. Die HRV streut zwischen Menschen sehr stark – darum eine weite Spanne und wenig Gewicht.',
     help: 'Die HRV folgt Schlaf, Alkohol, Stress und Ausdauer. Deine eigenen Zusammenhänge stehen unter „Was hilft?“.',
-    calc(asOf, sex, have) {
+    calc(asOf, sex, have, win) {
       if (have.gefaesse) return null;
-      const r = kaOura('hrv', asOf, 30, 14); if (!r) return null;
+      const r = kaOura('hrv', asOf, win || 30, win ? 7 : 14); if (!r) return null;
       const t = KA_HRV[sex] || KA_HRV.m, slope = (t[0][1] - t[1][1]) / (t[1][0] - t[0][0]);   // Jahre je ms
       const age = kaClamp(t[1][1] + (t[1][0] - r.v) * slope, 20, 80);
       return { age, lo: kaClamp(age - 8 * slope, 20, age), hi: kaClamp(age + 8 * slope, age, 85), val: 'HRV ' + Math.round(r.v) + ' ms (Median ' + r.n + ' Nächte)', date: r.date };
@@ -1639,11 +1749,277 @@ function kaEinbeinDialog() {
     const t = kaTry; if (!t || !t.tries.length) return;
     const best = Math.max(...t.tries);
     db.kalter.einbein = db.kalter.einbein.filter(x => x.date !== today()).concat([{ date: today(), best, tries: t.tries }]);
-    saveKa(); kaTry = null; closeModal(); kaStamp(); render('kalter');
+    saveKa(); kaTry = null; closeModal(); kaStamp(); renderHere();
   };
   draw();
 }
 let kaNoteBusy = false, kaOpen = null;
+
+// ---------------------------------------------------------------- Juenger werden (2.7)
+// Programme fuer die Bereiche des Koerper-Alters, die auf Training ansprechen. Jedes Programm
+// hat ein Wochensoll, erkennt Einheiten aus den Daten (Gym-Coach, Oura) oder per Tap, plant
+// Nachmesstermine und vergleicht am Ende den Bereich vorher/nachher. Augen und Ohren haben
+// kein Programm: Akkommodation und Hochton-Hoeren lassen sich nicht zuruecktrainieren.
+const JW = {
+  balance: { area: 'balance', name: 'Gleichgewicht', icon: '🦩', weeks: 10, perWeek: 5, unit: 'Übungstage', retest: 14,
+    goal: '5 Tage pro Woche je etwa 10 Minuten Einbeinstand-Übungen, alle zwei Wochen nachmessen.',
+    stages: [[2, 'Einbeinstand mit offenen Augen, je Bein 3 × 30 s'], [4, 'Augen zu, je Bein 3 × 20–30 s – neben einer Wand oder Stuhllehne'],
+      [6, 'Augen offen auf einem Kissen oder gefalteten Handtuch, je Bein 3 × 30 s'], [8, 'Augen zu auf dem Kissen, je Bein 3 × 20 s'],
+      [10, 'Augen zu, dabei den Kopf langsam nach links und rechts drehen, je Bein 3 × 20 s']],
+    src: 'Lesinski et al. 2015 (Meta-Analyse, gesunde Ältere): Gleichgewichtstraining verbessert die Standfestigkeit deutlich; am wirksamsten waren etwa 3 Einheiten pro Woche über 11–12 Wochen. Kurze tägliche Einheiten sind eine gängige, gut machbare Form davon.',
+    auto: null },
+  fitness: { area: 'fitness', name: 'Fitness', icon: '🚴', weeks: 10, perWeek: 2, unit: '4×4-Einheiten', retest: 0,
+    goal: '2× pro Woche Norwegian 4×4 auf dem Rad (4 × 4 min hart, 3 min locker), dazu gern einmal locker 30–45 min. Die VO₂max misst Oura von selbst nach.',
+    stages: [[10, 'Norwegian 4×4: 4 Minuten so hart, dass Sprechen kaum geht (ab etwa 145 Puls), 3 Minuten locker – vier Runden. Im Gym-Coach unter Cardio.']],
+    src: 'Helgerud et al. 2007: 4×4-Intervalle 3× pro Woche über 8 Wochen hoben die VO₂max um gut 7 %, deutlich mehr als lockeres Training gleicher Arbeit. Dein Plan im Wochencheck sieht 1× pro Woche vor – das Programm verdoppelt das für 10 Wochen.',
+    auto: r => r.cardio_4x4 === true || r.training_typ === '4x4' },
+  gefaesse: { area: 'gefaesse', name: 'Gefäße & Herz', icon: '🫀', weeks: 12, perWeek: 4, unit: 'Ausdauer-Tage (≥ 30 min)', retest: 0,
+    goal: '4 Tage pro Woche mindestens 30 Minuten Ausdauer in lockerer Zone (du kannst noch sprechen) – Rad, zügiges Gehen; Padel und Cardio im Gym-Coach zählen von selbst.',
+    stages: [[12, '30–45 Minuten locker bis zügig: Rad, Ergometer, flottes Gehen mit dem Hund. Sprechen geht noch, Singen nicht mehr.']],
+    src: 'Ashor et al. 2014 (Meta-Analyse, 42 Studien): Ausdauertraining senkt die Pulswellengeschwindigkeit, also die Gefäßsteifigkeit – am deutlichsten nach mehr als 10 Wochen. Die WHO empfiehlt 150 Minuten pro Woche.',
+    auto: r => (+r.cardio_min || 0) + (r.padel === true ? (+r.padel_min || 60) : 0) >= 30 } };
+if (!db.kalter.progs) db.kalter.progs = [];
+function jwDef(p) { return JW[p.prog]; }
+function jwEnd(p) { return addDays(p.start, jwDef(p).weeks * 7 - 1); }
+function jwActive() { return db.kalter.progs.filter(p => !p.closed && jwEnd(p) >= today()); }
+/** Messgroesse eines Bereichs am Tag asOf (fuer Gefaesse ersatzweise HRV). */
+function jwArea(metric, asOf) {
+  const a = KA_AREAS.find(x => x.id === metric); if (!a) return null;
+  return a.calc(asOf, db.settings.kaSex || 'm', {}, metric === 'fitness' ? 21 : 14);   // kurzes Fenster, damit Fortschritt sichtbar wird
+}
+/** Ausgangswert: Messung bis 30 Tage vor dem Start, sonst die erste in den ersten 21 Tagen. */
+function jwBase(p) {
+  const r = jwArea(p.metric, p.start);
+  if (r && r.date >= addDays(p.start, -30)) return r;
+  for (let i = 1; i <= 21; i++) { const d = addDays(p.start, i); if (d > today()) break; const x = jwArea(p.metric, d); if (x && x.date >= p.start) return x; }
+  return null;
+}
+function jwNow(p) { const end = jwEnd(p), d = end < today() ? end : today(), r = jwArea(p.metric, d), b = jwBase(p); return r && b && r.date > b.date ? r : null; }
+/** Woche w (0-basiert) eines Programms: erledigte Tage (Tap oder aus den Daten). */
+function jwWeek(p, w, rows) {
+  const def = jwDef(p), out = [];
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(p.start, w * 7 + i); if (d > today()) break;
+    const auto = def.auto && rows[d] ? !!def.auto(rows[d]) : false;
+    if ((p.done || {})[d] || auto) out.push({ date: d, auto: auto && !(p.done || {})[d] });
+  }
+  return out;
+}
+function jwStats(p, rows) {
+  const def = jwDef(p), end = jwEnd(p), last = end < today() ? end : today();
+  const daysIn = Math.max(0, Math.round((new Date(last + 'T12:00') - new Date(p.start + 'T12:00')) / 864e5) + 1);
+  const wNow = Math.min(def.weeks - 1, Math.floor((daysIn - 1) / 7)), weeks = [];
+  for (let w = 0; w <= wNow; w++) weeks.push(jwWeek(p, w, rows).length);
+  const full = weeks.slice(0, end < today() ? weeks.length : wNow);   // abgeschlossene Wochen
+  const quote = full.length ? full.reduce((s, n) => s + Math.min(n, def.perWeek), 0) / (full.length * def.perWeek) : null;
+  const stage = (def.stages.find(s => wNow + 1 <= s[0]) || def.stages[def.stages.length - 1])[1];
+  return { week: wNow + 1, weeks, thisWeek: weeks[wNow] || 0, quote, stage, finished: end < today(), end };
+}
+/** Nachmessen faellig? Nur Gleichgewicht braucht einen Test, Oura misst die anderen selbst. */
+function jwDue(p) {
+  const def = jwDef(p); if (!def.retest || p.closed) return null;
+  const last = (db.kalter.einbein || []).filter(x => x.date >= p.start).map(x => x.date).sort().pop() || null;
+  const n = Math.floor((Math.min(new Date(today() + 'T12:00'), new Date(jwEnd(p) + 'T12:00')) - new Date(p.start + 'T12:00')) / 864e5 / def.retest);
+  const sched = n >= 1 ? addDays(p.start, n * def.retest) : null;
+  if (!last && !jwBase(p)) return { first: true };
+  if (sched && (!last || last < sched)) return { since: sched };
+  if (jwEnd(p) <= today() && (!last || last < addDays(jwEnd(p), -6))) return { final: true };
+  return null;
+}
+function jwStart(prog) {
+  const def = JW[prog]; if (!def) return;
+  let metric = def.area;
+  if (prog === 'gefaesse' && !jwArea('gefaesse', today())) metric = 'hrv';
+  db.kalter.progs = db.kalter.progs.filter(p => !(p.prog === prog && !p.closed && jwEnd(p) >= today()));
+  db.kalter.progs.unshift({ id: 'jw' + Date.now().toString(36), prog, metric, start: today(), done: {} });
+  saveKa();
+}
+function jwDiffTxt(b, n) {
+  if (!b || !n) return '';
+  const d = Math.round(n.age - b.age);
+  return d === 0 ? 'unverändert' : d < 0 ? Math.abs(d) + ' Jahre jünger' : d + ' Jahre älter';
+}
+function jwText(p, rows) {
+  const def = jwDef(p), st = jwStats(p, rows), b = jwBase(p), n = jwNow(p), area = KA_AREAS.find(x => x.id === p.metric);
+  const L = ['JUENGER-WERDEN ' + def.name + ' · ' + p.start + ' bis ' + st.end + (st.finished ? '' : ' (läuft, Woche ' + st.week + ' von ' + def.weeks + ')'),
+    'Ziel: ' + def.goal, 'Einheiten je Woche (Soll ' + def.perWeek + '): ' + st.weeks.join(', ') + (st.quote != null ? ' · Umsetzung ' + Math.round(st.quote * 100) + ' %' : '')];
+  if (b) L.push('Vorher (' + area.name + '): ' + Math.round(b.age) + ' Jahre · ' + b.val + ' · ' + b.date);
+  if (n) L.push('Jetzt: ' + Math.round(n.age) + ' Jahre · ' + n.val + ' · ' + n.date + ' → ' + jwDiffTxt(b, n));
+  if (!n) L.push('Noch keine zweite Messung.');
+  L.push('Quelle: ' + def.src);
+  return L.join('\n');
+}
+function jwRow(p, rows, full) {
+  const def = jwDef(p), st = jwStats(p, rows), b = jwBase(p), n = jwNow(p), due = jwDue(p), dn = (p.done || {})[today()], wk = jwWeek(p, st.week - 1, rows);
+  const autoToday = wk.some(x => x.date === today() && x.auto);
+  let h = '<div class="item" style="display:block"><div class="row"><span style="font-size:20px">' + def.icon + '</span><div class="grow"><b>' + def.name + '</b><div class="muted small">' +
+    (st.finished ? 'Fertig seit ' + dLabel(st.end) : 'Woche ' + st.week + ' von ' + def.weeks + ' · diese Woche ' + st.thisWeek + ' von ' + def.perWeek) + '</div></div>' +
+    (b && n ? '<b class="' + (n.age < b.age - 0.5 ? 'good' : n.age > b.age + 0.5 ? 'bad' : 'muted') + '">' + Math.round(b.age) + ' → ' + Math.round(n.age) + '</b>' : b ? '<b class="muted">' + Math.round(b.age) + '</b>' : '') + '</div>';
+  if (!st.finished) {
+    h += '<div class="bar" style="margin:8px 0 4px"><i style="width:' + Math.min(100, st.thisWeek / def.perWeek * 100) + '%"></i></div>';
+    h += '<div class="small" style="margin-top:6px"><b>Heute:</b> ' + esc(st.stage) + '</div>';
+    if (autoToday) h += '<div class="small good" style="margin-top:4px">✓ Heute schon erkannt</div>';
+    else h += '<div class="chips">' + chip(dn ? '✓ Heute gemacht' : 'Heute gemacht', dn ? 'on' : '', 'jwdone', p.id) + (p.prog !== 'balance' && rtInstalled() && rtInstalled().has('com.daniel.gymcoach') ? chip('Gym-Coach öffnen', '', 'jwgym', '') : '') + '</div>';
+  }
+  if (due) h += '<div class="small acc" style="margin-top:6px">' + (due.first ? 'Erst einmal den Ausgangswert messen: Einbeinstand-Test.' : due.final ? 'Programm geschafft – jetzt die Abschlussmessung.' : 'Nachmessen fällig (seit ' + dLabel(due.since) + ').') + '</div><button class="block primary" data-a="kaein" style="margin-top:6px">Einbeinstand testen</button>';
+  else if (!b && def.area !== 'balance') h += '<div class="muted small" style="margin-top:6px">Ausgangswert fehlt noch: Oura liefert ' + (p.metric === 'hrv' ? 'die HRV' : p.metric === 'fitness' ? 'die VO₂max' : 'das Gefäßalter') + ', sobald genug Daten da sind.</div>';
+  if (full) {
+    if (b) h += '<div class="small" style="margin-top:6px">Vorher: ' + esc(b.val) + ' (' + dLabel(b.date) + ')' + (n ? ' · jetzt: ' + esc(n.val) + ' (' + dLabel(n.date) + ') – ' + jwDiffTxt(b, n) : '') + '</div>';
+    if (p.metric === 'hrv') h += '<div class="muted small">Gemessen mit der HRV, weil Oura (noch) kein Gefäßalter liefert.</div>';
+    if (st.quote != null) h += '<div class="muted small">Umsetzung bisher ' + Math.round(st.quote * 100) + ' % (Wochen: ' + st.weeks.join(' · ') + ')</div>';
+    h += '<div class="muted small" style="margin-top:4px"><b>Warum so:</b> ' + esc(def.src) + '</div>' +
+      '<div class="row" style="margin-top:8px"><button class="grow" data-a="jwcopy" data-v="' + p.id + '">Für Claude kopieren</button>' + (!st.finished ? '<button class="ghost" data-a="jwend" data-v="' + p.id + '">Beenden</button>' : '') + '</div>';
+  }
+  return h + '</div>';
+}
+function jwHomeCard() {
+  const act = jwActive(); if (!act.length) return '';
+  const rows = rowsAll(db.days, db.metrics, db.settings.ziel);
+  return '<div class="card"><h2>Jünger werden</h2>' + act.map(p => jwRow(p, rows, false)).join('') + '</div>';
+}
+function jwCard() {
+  const rows = rowsAll(db.days, db.metrics, db.settings.ziel), act = jwActive();
+  const past = db.kalter.progs.filter(p => act.indexOf(p) < 0).slice(0, 4);
+  let h = '<div class="card"><h2>Jünger werden</h2>';
+  if (!act.length) h += '<div class="small">Ein Programm über 10–12 Wochen für einen Bereich, der auf Training anspricht – mit Wochensoll, Nachmessen und am Ende vorher/nachher.</div>';
+  h += act.map(p => jwRow(p, rows, true)).join('');
+  const free = Object.keys(JW).filter(k => !act.some(p => p.prog === k));
+  if (free.length) h += '<div class="muted small" style="margin-top:10px">' + (act.length ? 'Weiteres Programm:' : 'Starten:') + '</div>' + free.map(k => {
+    const d = JW[k];
+    return '<div class="item" style="display:block"><div class="row"><span style="font-size:20px">' + d.icon + '</span><div class="grow"><b>' + d.name + '</b> <span class="muted small">' + d.weeks + ' Wochen</span><div class="small">' + esc(d.goal) + '</div></div></div>' +
+      '<button class="block' + (act.length ? ' ghost' : '') + '" data-a="jwstart" data-v="' + k + '" style="margin-top:6px">' + d.name + ' starten</button></div>';
+  }).join('');
+  h += '<div class="muted small" style="margin-top:8px">Augen und Ohren haben kein Programm: Nahsicht und hohe Töne lassen sich nach heutigem Wissen nicht zurücktrainieren.</div>';
+  if (past.length) h += '<details><summary>Frühere (' + past.length + ')</summary>' + past.map(p => jwRow(p, rows, true)).join('') + '</details>';
+  return h + '</div>';
+}
+
+// ---------------------------------------------------------------- Woche (2.7)
+// Wochenbilanz Mo–So aus den eigenen Daten: KENNZAHLEN im Format des Skills health-os-wochencheck,
+// Abgleich mit den Basiswerten des Plans (Stand Nov 2026, aus dem Skill), Ausreisser und bis zu drei
+// Stellschrauben nach genau diesen Regeln. Den eigentlichen Check (Muster, Progression, Experiment)
+// macht weiter der Chat; der Text unten ist seine Grundlage. Sonntags geht die Bilanz an Fundus.
+function wkMonday(date) { const w = wd(date); return addDays(date, w === 0 ? -6 : 1 - w); }
+function isoWeek(date) {
+  const d = new Date(date + 'T12:00'); d.setDate(d.getDate() + 3 - (d.getDay() + 6) % 7);
+  const y = new Date(d.getFullYear(), 0, 4); return 1 + Math.round(((d - y) / 864e5 - 3 + (y.getDay() + 6) % 7) / 7);
+}
+const deN = (v, dig) => v == null ? '–' : (dig ? (Math.round(v * 10 ** dig) / 10 ** dig).toFixed(dig) : String(Math.round(v))).replace('.', ',');
+/** Kennzahlen der Woche ab Montag mo (rein bis auf die gespeicherten Daten). */
+function wkStats(mo, rows) {
+  rows = rows || rowsAll(db.days, db.metrics, db.settings.ziel);
+  const ds = Array.from({ length: 7 }, (_, i) => addDays(mo, i)), od = db.oura.days || {}, z = db.settings.ziel;
+  const av = a => a.length ? mean(a) : null, num = (dt, k) => { const r = rows[dt]; return r && typeof r[k] === 'number' ? r[k] : null; };
+  const col = (k, dsx) => (dsx || ds).map(dt => num(dt, k)).filter(v => v != null);
+  const cnt = (k, dsx) => (dsx || ds).filter(dt => rows[dt] && rows[dt][k] === true).length;
+  const workdays = ds.slice(0, 5), toH = t => +t.slice(0, 2) + t.slice(3, 5) / 60;
+  const s = { mo, so: ds[6], kw: isoWeek(mo), year: +ds[3].slice(0, 4) };
+  s.eintr = ds.filter(dt => db.days[dt] && Object.keys(dayJson(db.days[dt])).length > 1).length;
+  s.kraft = cnt('kraft'); s.vier = ds.some(dt => rows[dt] && (rows[dt].cardio_4x4 === true || rows[dt].training_typ === '4x4'));
+  s.padel = cnt('padel');
+  // Schlaf: Oura-Werte am Datum D gehoeren zur Nacht vor D (wie im Skill: Wochendokumente Mo–So)
+  s.schlaf = av(col('schlaf_h')); s.tief = av(col('tief_min')); s.rem = av(col('rem_min')); s.readiness = av(col('readiness')); s.hrv = av(col('hrv'));
+  s.latenz = av(col('latenz_min')); s.eff = av(col('effizienz')); s.ruhepuls = av(col('ruhepuls'));
+  s.schlafArbeit = av(ds.slice(0, 5).map(dt => od[dt] && od[dt].schlaf_h).filter(v => v > 0));   // Naechte vor Mo–Fr
+  s.ausgeschl = ds.filter(dt => od[dt] && od[dt].schlaf_unvollstaendig === true).length;
+  s.gewicht = av(col('gewicht')); s.protein = av(col('protein_g')); s.pTage = ds.filter(dt => num(dt, 'protein_g') != null && num(dt, 'protein_g') >= z).length;
+  s.pFehl = ds.filter(dt => num(dt, 'protein_g') != null && num(dt, 'protein_g') < z).length;
+  const ae = workdays.map(dt => db.days[dt] && db.days[dt].arbeitsende).filter(Boolean).map(toH);
+  s.arbeitsende = av(ae); s.arbeitAbends = cnt('abends_gearbeitet', workdays); s.meTime = av(col('me_time_min')); s.stress = av(col('stress_n'));
+  s.meditation = cnt('meditation_ok'); s.lesen = cnt('lesen_ok'); s.ballast = av(col('ballaststoffe_g')); s.fett = cnt('fett_tag'); s.floh = cnt('flohsamen');
+  s.seh = ds.filter(dt => num(dt, 'sehkraft_min') > 0).length;
+  return s;
+}
+function wkLine(s) {
+  return 'KW' + s.kw + ' | Einträge ' + s.eintr + '/7 | Kraft ' + s.kraft + '/2 | 4x4 ' + (s.vier ? 'ja' : 'nein') + ' | Schlaf Ø ' + deN(s.schlaf, 1) + ' h | Tief Ø ' + deN(s.tief) + ' min | REM Ø ' + deN(s.rem) + ' min' +
+    ' | Readiness Ø ' + deN(s.readiness) + ' | HRV Ø ' + deN(s.hrv) + ' ms | Gewicht Ø ' + deN(s.gewicht, 1) + ' kg | Protein Ø ' + deN(s.protein) + ' g | Protein-Tage ' + s.pTage + '/7' +
+    ' | Arbeitsende Ø ' + (s.arbeitsende == null ? '–' : hhmm(s.arbeitsende)) + ' | Arbeit abends ' + s.arbeitAbends + '/5 | Me-Time Ø ' + deN(s.meTime) + ' min | Stress Ø ' + deN(s.stress, 1) +
+    ' | Meditation ' + s.meditation + '/7 | Lesen ' + s.lesen + '/7 | Ballaststoffe Ø ' + deN(s.ballast) + ' g | Fett-Tage ' + s.fett + '/7 | Padel ' + s.padel + ' | Nächte ausgeschlossen ' + s.ausgeschl +
+    ' | Flohsamen ' + s.floh + '/7 | Latenz Ø ' + deN(s.latenz) + ' min | Effizienz Ø ' + deN(s.eff) + ' % | Sehtraining ' + s.seh + ' | logMAR –';
+}
+/** Abgleich mit den Basiswerten: [{ok, label, wert}]. ok: true / false / null (keine Daten). */
+function wkPlan(s, prev) {
+  const P = [];
+  P.push({ ok: s.eintr >= 4, label: 'Tage erfasst', wert: s.eintr + '/7', soll: 'mind. 4' });
+  P.push({ ok: s.kraft >= 2, label: 'Krafttraining', wert: s.kraft + '/2', soll: '2' });
+  P.push({ ok: s.vier, label: 'Norwegian 4x4', wert: s.vier ? 'ja' : 'nein' + (prev && !prev.vier ? ' (2. Woche)' : ''), soll: '1×' });
+  P.push({ ok: s.padel >= 1 && s.padel <= 2 ? true : s.padel === 0 ? null : false, label: 'Padel', wert: String(s.padel), soll: '1–2' });
+  P.push({ ok: s.pFehl === 0 && s.pTage > 0 ? true : s.pTage + s.pFehl === 0 ? null : false, label: 'Protein ab Untergrenze', wert: s.pTage + '/' + (s.pTage + s.pFehl), soll: 'jeden Tag' });
+  P.push({ ok: s.floh === 7, label: 'Flohsamen', wert: s.floh + '/7', soll: '7/7' });
+  P.push({ ok: s.fett < 5, label: 'Fett-Tage', wert: s.fett + '/7', soll: 'unter 5' });
+  P.push({ ok: s.schlafArbeit == null ? null : s.schlafArbeit >= 6.3, label: 'Schlaf vor Arbeitstagen', wert: s.schlafArbeit == null ? '–' : deN(s.schlafArbeit, 1) + ' h', soll: '6,3–6,5 h' });
+  P.push({ ok: s.latenz == null ? null : s.latenz < 20, label: 'Einschlafdauer', wert: s.latenz == null ? '–' : deN(s.latenz) + ' min', soll: 'unter 20' });
+  return P;
+}
+/** Stellschrauben nach den Regeln des Wochenchecks, wichtigste zuerst, hoechstens drei. */
+function wkLevers(s, prev) {
+  const L = [];
+  if (s.eintr < 4) L.push({ k: 'eintr', t: 'Mehr Tage erfassen', w: 'Nur ' + s.eintr + ' von 7 Tagen – darunter ist jeder Vergleich unsicher.' });
+  if (!s.vier && prev && !prev.vier) L.push({ k: '4x4', t: '4x4 fest einplanen', w: 'Zwei Wochen in Folge ohne 4x4 – laut Plan die wichtigste Ausdauer-Kennzahl.' });
+  if (s.schlafArbeit != null && s.schlafArbeit < 6.3) L.push({ k: 'bett', t: 'Bettzeit an Arbeitsabenden vorziehen', w: 'Ø ' + deN(s.schlafArbeit, 1) + ' h vor Arbeitstagen, Ziel 6,3–6,5 h; die Bettzeit ist der einzige Hebel.' });
+  if (s.kraft < 2 && s.eintr >= 4) L.push({ k: 'kraft', t: 'Zweite Krafteinheit', w: s.kraft + ' von 2 Einheiten.' });
+  if (s.pFehl >= 2) L.push({ k: 'protein', t: 'Protein-Untergrenze halten', w: s.pFehl + ' Tage unter ' + db.settings.ziel + ' g.' });
+  if (s.floh < 7 && s.eintr >= 4) L.push({ k: 'floh', t: 'Flohsamen täglich', w: s.floh + ' von 7 – feste Kennzahl gegen das LDL.' });
+  if (s.fett >= 5) L.push({ k: 'fett', t: 'Ein, zwei Fett-Tage tauschen', w: s.fett + ' von 7 – Tausch statt Verbot: kleinere Portion, Pute, Skyr, Eier.' });
+  return L.slice(0, 3);
+}
+/** Ausreisser: Naechte, deren HRV oder Readiness deutlich vom eigenen Normalband abweicht. */
+function wkOutliers(mo) {
+  const od = db.oura.days || {}, out = [];
+  for (let i = 0; i < 7; i++) {
+    const dt = addDays(mo, i), x = od[dt]; if (!x) continue;
+    const b = ouraBand(od, dt);
+    if (b && x.hrv > 0 && Math.abs(Math.log(x.hrv) - b.m) > 1.5 * b.s) out.push({ date: dt, t: 'HRV ' + x.hrv + ' ms (sonst ' + b.lo + '–' + b.hi + ')', low: Math.log(x.hrv) < b.m });
+    else if (x.readiness > 0) {
+      const r = []; for (let k = 1; k <= 28; k++) { const y = od[addDays(dt, -k)]; if (y && y.readiness > 0) r.push(y.readiness); }
+      if (r.length >= 14 && Math.abs(x.readiness - mean(r)) > Math.max(8, 2 * sd(r))) out.push({ date: dt, t: 'Readiness ' + x.readiness + ' (sonst Ø ' + Math.round(mean(r)) + ')', low: x.readiness < mean(r) });
+    }
+  }
+  return out;
+}
+function wkText(mo) {
+  const rows = rowsAll(db.days, db.metrics, db.settings.ziel), s = wkStats(mo, rows), p = wkStats(addDays(mo, -7), rows), pp = wkStats(addDays(mo, -14), rows);
+  const L = ['WOCHENBILANZ KW ' + s.kw + ' (' + dLabel(s.mo).slice(3) + '–' + dLabel(s.so).slice(3) + ') · aus HealthLog'];
+  L.push('', 'KENNZAHLEN', wkLine(s), 'Vorwoche: ' + wkLine(p));
+  L.push('', 'GEGEN DEN PLAN');
+  wkPlan(s, p).forEach(x => L.push((x.ok === true ? '✓ ' : x.ok === false ? '✗ ' : '· ') + x.label + ': ' + x.wert + ' (Soll ' + x.soll + ')'));
+  const o = wkOutliers(mo); if (o.length) { L.push('', 'AUSREISSER'); o.forEach(x => L.push(dLabel(x.date) + ': ' + x.t)); }
+  const lv = wkLevers(s, p); L.push('', 'STELLSCHRAUBEN-KANDIDATEN (nach den Regeln des Wochenchecks)');
+  if (lv.length) lv.forEach(x => L.push('- ' + x.t + ': ' + x.w)); else L.push('- keine Regel greift');
+  const jw = db.kalter.progs.filter(x => x.start <= s.so && jwEnd(x) >= s.mo && (!x.closed || x.closed >= s.mo));
+  if (jw.length) { L.push('', 'JÜNGER WERDEN'); jw.forEach(x => { const d = jwDef(x), from = x.start > s.mo ? x.start : s.mo, n = Array.from({ length: 7 }, (_, i) => addDays(s.mo, i)).filter(dt => dt >= from && dt <= today() && ((x.done || {})[dt] || (d.auto && rows[dt] && d.auto(rows[dt])))).length; L.push(d.name + ': ' + n + ' von ' + d.perWeek + ' ' + d.unit + (x.start > s.mo ? ' (Start ' + dLabel(x.start) + ')' : '')); }); }
+  const ex = activeExp(); if (ex) { const st = expStats(ex, rows); L.push('', 'EXPERIMENT', ex.name + ': umgesetzt ' + st.done + ' von ' + st.daysRun + ' Tagen'); }
+  L.push('', 'Vorvorwoche 4x4: ' + (pp.vier ? 'ja' : 'nein') + '. Muster, Progression und Entscheidung bitte im Wochencheck.');
+  return L.join('\n');
+}
+let wkSel = null;
+function viewWoche() {
+  const thisMo = wkMonday(today()), def = wd(today()) === 0 ? thisMo : addDays(thisMo, -7);
+  if (!wkSel) wkSel = def;
+  archiveInbox();
+  const rows = rowsAll(db.days, db.metrics, db.settings.ziel), s = wkStats(wkSel, rows), p = wkStats(addDays(wkSel, -7), rows);
+  let h = '<div class="chips">' + [addDays(thisMo, -14), addDays(thisMo, -7), thisMo].map(m => chip('KW ' + isoWeek(m) + (m === thisMo ? ' (läuft)' : ''), m === wkSel ? 'on' : '', 'wksel', m)).join('') + '</div>';
+  h += '<div class="card"><h2>KW ' + s.kw + ' · ' + dLabel(s.mo).slice(3) + '–' + dLabel(s.so).slice(3) + '</h2>' + wkPlan(s, p).map(x =>
+    '<div class="item"><div class="grow">' + esc(x.label) + '<div class="muted small">Soll ' + esc(x.soll) + '</div></div><b class="' + (x.ok === true ? 'good' : x.ok === false ? 'bad' : 'muted') + '">' + esc(x.wert) + '</b></div>').join('') + '</div>';
+  const big = (label, a, b, unit, dig, better) => {
+    const dv = a != null && b != null ? a - b : null, cls = dv == null || !better || Math.abs(dv) < Math.abs(b) * 0.02 ? 'muted' : Math.sign(dv) === better ? 'good' : 'bad';
+    return '<div class="item"><div class="grow">' + label + '</div><b>' + deN(a, dig) + unit + '</b><span class="small ' + cls + '" style="margin-left:8px;min-width:58px;text-align:right">' + (dv == null ? '' : /^0(,0)?$/.test(deN(Math.abs(dv), dig)) ? '≈' : (dv > 0 ? '▲ ' : '▼ ') + deN(Math.abs(dv), dig)) + '</span></div>';
+  };
+  h += '<div class="card"><h2>Schlaf & Erholung</h2>' + big('Schlaf Ø', s.schlaf, p.schlaf, ' h', 1, 1) + big('Einschlafdauer Ø', s.latenz, p.latenz, ' min', 0, -1) + big('Effizienz Ø', s.eff, p.eff, ' %', 0, 1) +
+    big('Readiness Ø', s.readiness, p.readiness, '', 0, 1) + big('HRV Ø', s.hrv, p.hrv, ' ms', 0, 1) + big('Ruhepuls Ø', s.ruhepuls, p.ruhepuls, '', 0, -1) +
+    '<div class="muted small" style="margin-top:4px">Pfeil: gegen die Vorwoche.</div></div>';
+  h += '<div class="card"><h2>Ernährung & Kopf</h2>' + big('Protein Ø', s.protein, p.protein, ' g', 0, 0) + big('Ballaststoffe Ø', s.ballast, p.ballast, ' g', 0, 1) + big('Gewicht Ø', s.gewicht, p.gewicht, ' kg', 1, 0) +
+    big('Stress Ø', s.stress, p.stress, '', 1, -1) + big('Me-Time Ø', s.meTime, p.meTime, ' min', 0, 0) +
+    '<div class="item"><div class="grow">Meditation · Lesen</div><b>' + s.meditation + '/7 · ' + s.lesen + '/7</b></div></div>';
+  const o = wkOutliers(wkSel);
+  if (o.length) h += '<div class="card"><h2>Ausreißer</h2>' + o.map(x => '<div class="item"><div class="grow">' + dLabel(x.date) + '</div><span class="small ' + (x.low ? 'bad' : 'good') + '">' + esc(x.t) + '</span></div>').join('') + '<div class="muted small" style="margin-top:4px">Nächte deutlich außerhalb deines eigenen Normalbands.</div></div>';
+  const lv = wkLevers(s, p);
+  h += '<div class="card"><h2>Stellschrauben</h2>' + (lv.length ? lv.map((x, i) => '<div class="item" style="display:block"><b>' + (i + 1) + '. ' + esc(x.t) + '</b><div class="muted small">' + esc(x.w) + '</div></div>').join('') : '<div class="small good">Keine Regel aus deinem Wochencheck greift diese Woche.</div>') +
+    '<div class="muted small" style="margin-top:6px">Nach den festen Regeln deines Wochenchecks (Plan-Stand Nov 2026), höchstens drei. Muster, Progression und Experimente bewertet weiter der Chat.</div>' +
+    '<button class="block primary" data-a="wkcopy" style="margin-top:8px">Für den Wochencheck kopieren</button></div>';
+  h += '<details class="card"><summary>KENNZAHLEN-Zeile</summary><div class="small" style="word-break:break-word;margin-top:6px">' + esc(wkLine(s)) + '</div></details>';
+  view.innerHTML = h;
+};
 
 // ---------------------------------------------------------------- Backup
 function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps, routines: db.routines, oura: db.oura.days, forecasts: db.fc, kalter: db.kalter }); }
@@ -1697,6 +2073,7 @@ function importDialog() {
 
 // ---------------------------------------------------------------- Ansichten
 const view = $('view'), VIEWS = {};
+VIEWS.essen = viewEssen; VIEWS.woche = viewWoche;
 function chip(label, cls, a, v) { return '<button class="chip ' + cls + '" data-a="' + a + '" data-v="' + esc(v) + '">' + esc(label) + '</button>'; }
 function offenHtml(d) {
   const o = openItems(d);
@@ -1714,11 +2091,14 @@ VIEWS.home = () => {
   h += '<div class="card"><h2>Protein</h2><div class="row"><div class="big grow">' + Math.round(sum) + ' g</div><div class="muted small">Untergrenze ' + s.ziel + ' g' +
     (sum >= s.ziel ? ' <span class="good">erreicht ✓</span>' : ', noch ' + Math.round(s.ziel - sum)) + '</div></div>' +
     '<div class="bar"><i style="width:' + Math.min(100, sum / s.ziel * 100) + '%"></i></div>' +
+    (() => { const f = fiberDay(d); return f.known || d.flohsamen === true ? '<div class="muted small" style="margin-top:6px">Ballaststoffe ~' + Math.round(f.g) + ' g von ' + BALLAST_ZIEL + (f.known < f.meals ? ' · ' + (f.meals - f.known) + (f.meals - f.known === 1 ? ' Mahlzeit' : ' Mahlzeiten') + ' ohne Wert' : '') + '</div>' : ''; })() +
     '<div class="chips">' + s.vorlagen.map((t, i) => chip(t.was + ' · ' + t.g, '', 'tpl', i)).join('') + chip('📷 Foto', '', 'photo', '') + chip('+ Eigene', '', 'newmeal', '') + '</div>' +
     meals.map((m, i) => ({ m, i })).sort((a, b) => a.m.zeit < b.m.zeit ? -1 : 1).map(x =>
       '<div class="item" data-a="meal" data-v="' + x.i + '"><span class="muted">' + esc(x.m.zeit) + '</span><div class="grow">' + esc(x.m.was) + '</div><b>' + (+x.m.protein_g) + ' g</b></div>').join('') + '</div>';
 
-  if (cur === today()) h += stHomeCard() + expHomeCard();
+  if (cur === today()) h += jwHomeCard() + stHomeCard() + expHomeCard();
+  if (cur === today() && (wd(today()) === 0 || wd(today()) === 1)) { const mo = wd(today()) === 0 ? wkMonday(today()) : addDays(wkMonday(today()), -7), lv = wkLevers(wkStats(mo), wkStats(addDays(mo, -7)));
+    h += '<div class="card"><h2>Wochenbilanz KW ' + isoWeek(mo) + '</h2><div class="small">' + (lv.length ? lv.length + (lv.length === 1 ? ' Stellschraube' : ' Stellschrauben') + ': ' + esc(lv.map(x => x.t).join(' · ')) : 'Keine Regel aus dem Wochencheck greift.') + '</div><button class="block" data-a="wkopen" data-v="' + mo + '">Woche ansehen</button></div>'; }
   h += '<div class="card"><h2>Heute geklappt? (tippen: ja → nein → offen)</h2><div class="chips">' +
     FLAGS.map(f => chip((d[f[0]] === true ? '✓ ' : d[f[0]] === false ? '✗ ' : '') + f[1], d[f[0]] === true ? 'on' : d[f[0]] === false ? 'no' : '', 'flag', f[0])).join('') + '</div>' +
     (FLAGS.some(f => f[2] && d[f[0]] === undefined) ? '<button class="block ghost small" data-a="allno">Alle offenen auf „nein“</button>' : '') + '</div>';
@@ -1746,7 +2126,7 @@ VIEWS.home = () => {
     '<button class="block' + (NATIVE && NATIVE.inbox ? '' : ' primary') + '" data-a="copy">' + (NATIVE && NATIVE.inbox ? 'Nur HealthLog kopieren' : 'Für Health-OS kopieren') + '</button>' +
     '<div class="muted small" style="margin-top:6px">Danach in der Claude-App den Health-OS-Chat öffnen und einfügen. Geht auch mehrmals am Tag.</div>' +
     '<button class="block" data-a="share">Teilen …</button></div>' + reportCard(d);
-  h += '<div class="nav"><button data-a="go" data-v="history">Verlauf</button><button data-a="go" data-v="insights">Was hilft?</button><button data-a="go" data-v="kalter">Körper-Alter</button><button data-a="go" data-v="settings">Einstellungen</button></div>';
+  h += '<div class="nav"><button data-a="go" data-v="history">Verlauf</button><button data-a="go" data-v="insights">Was hilft?</button><button data-a="go" data-v="essen">Essen</button><button data-a="go" data-v="woche">Woche</button><button data-a="go" data-v="kalter">Körper-Alter</button><button data-a="go" data-v="settings">Einstellungen</button></div>';
   view.innerHTML = h;
 };
 let insOut = null;
@@ -1831,6 +2211,7 @@ VIEWS.kalter = () => {
   if (mon.filter(x => x.age != null).length >= 2) h += '<div class="muted small" style="margin-top:12px">Verlauf, je Monatsende</div>' + kaSpark(mon, cal) + '<div class="muted small">Kommt ein Bereich neu dazu, kann die Linie auch deshalb springen.</div>';
   h += '</div>';
 
+  h += jwCard();
   h += '<div class="card"><h2>Bereiche</h2>';
   const have = {}; r.areas.forEach(a => { have[a.id] = a; });
   for (const a of KA_AREAS) {
@@ -1881,12 +2262,13 @@ VIEWS.settings = () => {
   const s = db.settings;
   view.innerHTML = '<div class="card"><h2>Protein</h2><label class="f" style="margin-top:0">Untergrenze (g pro Tag)</label><input type="number" class="short" inputmode="numeric" data-f="ziel" value="' + s.ziel + '">' +
     '<label class="f">Vorlagen (ein Tap trägt die Mahlzeit mit der aktuellen Uhrzeit ein)</label>' +
-    s.vorlagen.map((t, i) => '<div class="item"><div class="grow">' + esc(t.was) + '</div><b>' + t.g + ' g</b><button class="ghost small" data-a="deltpl" data-v="' + i + '">✕</button></div>').join('') +
+    s.vorlagen.map((t, i) => '<div class="item"><div class="grow">' + esc(t.was) + '</div><b>' + t.g + ' g</b><input type="number" inputmode="decimal" data-f="tplb:' + i + '" placeholder="Ball." title="Ballaststoffe in g" style="width:64px;margin-left:6px" value="' + (typeof t.b === 'number' ? t.b : '') + '"><button class="ghost small" data-a="deltpl" data-v="' + i + '">✕</button></div>').join('') +
+    '<div class="muted small" style="margin-top:4px">Feld „Ball.“: Ballaststoffe der Vorlage in g (optional, für die Ballaststoff-Schätzung).</div>' +
     '<div class="row" style="margin-top:8px"><input type="text" id="t-was" placeholder="Name" class="grow"><input type="number" id="t-g" placeholder="g" class="short" inputmode="decimal"><button data-a="addtpl">+</button></div></div>' +
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() +
-    '<div class="muted small">HealthLog v2.3 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.7 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -2093,6 +2475,11 @@ Object.assign(ACT, {
   kasex(v) { db.settings.kaSex = v === 'w' ? 'w' : 'm'; store(K.set, db.settings); render('kalter'); },
   kaopen(v) { kaOpen = kaOpen === v ? null : v; render('kalter'); },
   kaein() { kaEinbeinDialog(); },
+  jwstart(v) { jwStart(v); renderHere(); },
+  jwdone(v) { const p = db.kalter.progs.find(x => x.id === v); if (!p) return; p.done = p.done || {}; if (p.done[today()]) delete p.done[today()]; else p.done[today()] = true; saveKa(); renderHere(); },
+  jwend(v) { const p = db.kalter.progs.find(x => x.id === v); if (!p) return; p.closed = today(); saveKa(); renderHere(); },
+  jwgym() { rtLaunch('com.daniel.gymcoach'); },
+  jwcopy(v, el) { const p = db.kalter.progs.find(x => x.id === v); if (!p) return; copyText(jwText(p, rowsAll(db.days, db.metrics, db.settings.ziel)), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; }); },
   kacopy(v, el) { copyText(kaText(today()), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; }); },
   kanote() {
     if (kaNoteBusy) return;
@@ -2187,7 +2574,7 @@ Object.assign(ACT, {
 function render(name) {
   if (!VIEWS[name]) name = 'home';
   const home = name === 'home';
-  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : name === 'routine' ? 'Routine' : name === 'backup' ? 'Sicherung' : name === 'kalter' ? 'Körper-Alter' : 'Einstellungen';
+  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : name === 'routine' ? 'Routine' : name === 'backup' ? 'Sicherung' : name === 'kalter' ? 'Körper-Alter' : name === 'essen' ? 'Essen' : name === 'woche' ? 'Woche' : 'Einstellungen';
   $('hl').textContent = '‹'; $('hl').onclick = home ? ACT.prev : () => history.back();
   $('hr').textContent = home && cur < today() ? '›' : ''; $('hr').onclick = home ? ACT.next : null;
   VIEWS[name]();
@@ -2220,7 +2607,7 @@ function hlTests() {
   const full = { datum: '2026-11-13', mahlzeiten: [{ zeit: '19:00', was: 'Döner', protein_g: 40 }, { zeit: '12:15', was: 'Skyr-Bowl', protein_g: 83 }],
     flohsamen: true, supps_ok: true, meditation_ok: false, reveri_ok: false, atmung_ok: false, lesen_ok: true, alkohol: false, abends_gearbeitet: false,
     gewicht: 85.9, stress_n: 3, me_time_min: 120, arbeitsende: '18:40', training_typ: 'Tag A' };
-  { const dd = emptyDay('2026-12-02'); const rt = reportText(dd, 135, { 'com.daniel.gymcoach': { text: 'GYMCOACH 2026-12-02\nBankdrücken', at: 1 }, 'com.daniel.koerperlabor': { text: 'KOERPERLABOR 2026-12-02', at: 1 }, 'com.fremd.app': { text: 'X', at: 1 } });
+  { const dd = emptyDay('2026-12-02'); const rt = reportText(dd, 135, { 'com.daniel.gymcoach': { text: 'GYMCOACH 2026-12-02\nBankdrücken', at: 1 }, 'com.daniel.koerperlabor': { text: 'KOERPERLABOR 2026-12-02', at: 1 }, 'com.fremd.app': { text: 'X', at: 1 } }, {});
     t('Tagesbericht: Kopf, Reihenfolge, nur bekannte Apps', rt.startsWith('HEALTHOS-TAG 2026-12-02') && rt.includes('HealthLog + Körper-Labor, Gym-Coach') && rt.indexOf('HEALTHLOG 2026-12-02') < rt.indexOf('KOERPERLABOR') && rt.indexOf('KOERPERLABOR') < rt.indexOf('GYMCOACH') && !rt.includes('\nX'), rt.slice(0, 80)); }
   { const svD = db.days, svM = db.metrics, svO = db.oura.days;
     db.days = { '2026-12-01': Object.assign(emptyDay('2026-12-01'), { training_typ: 'Tag A', supps_ok: true }), '2026-12-02': emptyDay('2026-12-02') };
@@ -2424,6 +2811,44 @@ function hlTests() {
     t('KA: Text für Claude mit Bereichen und Verlauf ohne Norm', tx.startsWith('KOERPERALTER 2026-12-01') && tx.includes('Gesamt: ') && tx.includes('Augen: 52') && tx.includes('Reaktion (ohne Altersnorm): 290 ms'), tx);
     t('KA: Auftrag an Nano ohne Rat, nur die Zahlen', /keine medizinischen Ratschläge/.test(kaNotePrompt('2026-12-01')) && /erfinde nichts/.test(kaNotePrompt('2026-12-01')));
     db.metrics = svM; db.oura.days = svO; db.kalter = svK; if (svS) db.settings.kaSex = svS; else delete db.settings.kaSex; }
+  // Juenger werden, Essen, Woche (2.7)
+  { const svM = db.metrics, svO = db.oura.days, svK = db.kalter, svD = db.days, svS = JSON.stringify(db.settings), T0 = today();
+    db.metrics = {}; db.oura.days = {}; db.days = {}; db.kalter = { einbein: [], notes: {}, stamp: null, progs: [] }; db.settings.kaSex = 'm'; delete db.settings.flohB;
+    const g = metricsFromText('GYMCOACH 2026-11-29 | Norwegian 4x4 | 38 min | Cardio\n\nGYMCOACH-JSON-START\n{"date":"2026-11-29","type":"cardio","name":"Norwegian 4x4","durationMin":38}\nGYMCOACH-JSON-ENDE', '2026-11-29');
+    t('JW: 4x4 aus dem Gym-Coach erkannt', g['2026-11-29'].cardio_4x4 === true && g['2026-11-29'].cardio_min === 38, JSON.stringify(g));
+    const st0 = addDays(T0, -9);
+    db.kalter.einbein = [{ date: addDays(st0, -2), best: 4.5, tries: [4.5] }, { date: T0, best: 8.3, tries: [8.3] }];
+    db.kalter.progs = [{ id: 'jwt', prog: 'balance', metric: 'balance', start: st0, done: { [st0]: true, [addDays(st0, 2)]: true, [addDays(st0, 4)]: true, [addDays(st0, 8)]: true } }];
+    const p = db.kalter.progs[0], rows = rowsAll(db.days, db.metrics, db.settings.ziel), s = jwStats(p, rows);
+    t('JW: Wochen gezählt, Stufe nach Woche', s.week === 2 && s.weeks[0] === 3 && s.thisWeek === 1 && /offenen Augen/.test(s.stage) && Math.round(s.quote * 100) === 60, JSON.stringify(s));
+    const b = jwBase(p), n = jwNow(p);
+    t('JW: vorher 65, jetzt 55 – 10 Jahre jünger', b && n && Math.round(b.age) === 65 && Math.round(n.age) === 55 && jwDiffTxt(b, n) === '10 Jahre jünger', JSON.stringify([b, n]));
+    p.start = addDays(T0, -15); db.kalter.einbein = [{ date: addDays(p.start, -2), best: 4.5, tries: [4.5] }];
+    const due = jwDue(p);
+    t('JW: Nachmessen nach 14 Tagen fällig', due && due.since === addDays(p.start, 14), JSON.stringify(due));
+    t('JW: Gefäße zählen Cardio ab 30 min und Padel', JW.gefaesse.auto({ cardio_min: 35 }) && JW.gefaesse.auto({ padel: true, padel_min: 45 }) && !JW.gefaesse.auto({ cardio_min: 20 }));
+    t('JW: Text für Claude', /^JUENGER-WERDEN Gleichgewicht/.test(jwText(p, rows)) && jwText(p, rows).includes('Vorher (Gleichgewicht): 65'), jwText(p, rows));
+    jwStart('fitness');
+    t('JW: Programm starten, eins je Bereich', jwActive().length === 2 && (jwStart('fitness'), jwActive().filter(x => x.prog === 'fitness').length === 1));
+    // Essen
+    const d1 = { datum: T0, flohsamen: true, mahlzeiten: [{ zeit: '12:00', was: 'A', protein_g: 40, ballast_g: 5 }, { zeit: '19:00', was: 'B', protein_g: 50, ballast_g: 7 }] };
+    t('Essen: Ballaststoffe mit Flohsamen nur bei vollständigen Mahlzeiten', dayJson(d1).ballaststoffe_g === 18 && (delete d1.mahlzeiten[1].ballast_g, dayJson(d1).ballaststoffe_g === undefined) && fiberDay(d1).g === 11);
+    const fr = (n, g) => ({ food: FOODS.findIndex(f => f[0] === n), g, name: n });
+    t('Essen: Fett-Tag wie im Debrief-Skill (Schinken, Käse ab 60 g – Döner nicht)', photoFett([fr('Kochschinken', 50)]) && photoFett([fr('Käse', 30), fr('Mozzarella', 40)]) && !photoFett([fr('Käse', 30)]) && !photoFett([fr('Döner', 350)]) && !photoFett([fr('Putenbrust', 60)]));
+    t('Essen: Ballaststoffe im Foto (60 g Hafer = 6 g)', Math.round(rowFiber({ food: FOODS.findIndex(f => f[0] === 'Haferflocken'), g: 60 })) === 6);
+    t('Essen: Fett-Tag ist ein Ja/Nein-Punkt und eine Gewohnheit', dayJson({ datum: T0, mahlzeiten: [], fett_tag: true }).fett_tag === true && HABITS.some(h => h[0] === 'fett_tag') && !openItems({ datum: T0, mahlzeiten: [] }).includes('Fett-Tag'));
+    db.days = {}; for (let i = 0; i < 7; i++) { const dt = addDays(T0, -i); db.days[dt] = { datum: dt, flohsamen: i < 3, fett_tag: i === 0, mahlzeiten: [{ zeit: '12:00', was: 'X', protein_g: i < 5 ? 150 : 100, ballast_g: 20 }] }; }
+    const ew = essenWeek(T0);
+    t('Essen: Woche mit Protein-Tagen, Flohsamen, Fett-Tagen', ew.pOk === 5 && ew.floh === 3 && ew.fett === 1 && Math.round(ew.ballast) === 23, JSON.stringify(ew));
+    // Woche
+    t('Woche: KW und Montag', isoWeek('2026-12-07') === 50 && isoWeek('2026-12-13') === 50 && isoWeek('2027-01-01') === 53 && wkMonday('2026-12-13') === '2026-12-07' && wkMonday('2026-12-07') === '2026-12-07');
+    const mo = '2026-12-07'; db.days = {};
+    for (let i = -7; i < 7; i++) { const dt = addDays(mo, i); db.days[dt] = { datum: dt, flohsamen: i % 2 === 0, mahlzeiten: [{ zeit: '12:00', was: 'X', protein_g: 160 }], training_typ: i === 1 || i === 3 ? 'Tag A' : undefined }; db.oura.days[dt] = { schlaf_h: 5.9, readiness: 80, hrv: 40, latenz_min: 12 }; }
+    const ws = wkStats(mo), line = wkLine(ws), lv = wkLevers(ws, wkStats(addDays(mo, -7)));
+    t('Woche: KENNZAHLEN-Zeile im Format des Skills', line.startsWith('KW50 | Einträge 7/7 | Kraft 2/2 | 4x4 nein | Schlaf Ø 5,9 h') && line.split(' | ').length === 27 && line.endsWith('| logMAR –'), line);
+    t('Woche: Stellschrauben nach Regeln (4x4 zwei Wochen, Bettzeit, Flohsamen)', lv.length === 3 && lv[0].k === '4x4' && lv[1].k === 'bett' && lv[2].k === 'floh', JSON.stringify(lv));
+    t('Woche: Text für den Wochencheck', /^WOCHENBILANZ KW 50/.test(wkText(mo)) && wkText(mo).includes('Vorwoche: KW49'));
+    db.metrics = svM; db.oura.days = svO; db.kalter = svK; db.days = svD; db.settings = Object.assign(db.settings, JSON.parse(svS)); if (!JSON.parse(svS).flohB) delete db.settings.flohB; if (!JSON.parse(svS).kaSex) delete db.settings.kaSex; }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };

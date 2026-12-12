@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7 (code 23) – 2026-12-12
+
+- **Jünger werden** (Körper-Alter und Startseite): Programme für die Bereiche, die auf Training ansprechen – Gleichgewicht (10 Wochen, 5 Übungstage pro Woche, Stufen von Augen offen bis Kissen mit Kopfdrehen), Fitness (10 Wochen, 2× Norwegian 4x4, erkennt das 4x4 aus dem Gym-Coach) und Gefäße & Herz (12 Wochen, 4 Tage mit ≥ 30 min Ausdauer, Cardio und Padel zählen von selbst). Wochensoll mit Balken, „Heute gemacht“, Einbeinstand-Nachmessen alle 14 Tage (Hinweis auf der Startseite), vorher/nachher als Bereichsalter, Text JUENGER-WERDEN für Claude. Augen und Ohren bewusst ohne Programm.
+- **Essen**: Ballaststoffe werden geschätzt (Essensfoto mit Ballaststoff-Tabelle, Vorlagen mit eigenem Wert, Flohsamen-Löffel, „+ Eigene“ mit Feld) und als `ballaststoffe_g` exportiert, wenn jede Mahlzeit des Tages einen Wert hat. Neuer Ja/Nein-Punkt **Fett-Tag** (`fett_tag`, Regel wie im Debrief-Skill; das Foto setzt ihn bei Wurst, Schinken, Pizza oder ab 60 g Käse). Seite „Essen“: die Ernährungs-Kennzahlen des Wochenchecks (Protein, Tage ab Untergrenze, Ballaststoffe, Flohsamen, Fett-Tage, Alkohol, Essfenster, Abstand zur Bettzeit) gegen die Woche davor, dazu „Essen und deine Nächte“ (Vergleich ab 6 Tagen je Seite, unter 10 grau). Kein Gemüse-Feld (laut Wochencheck kein Thema).
+- **Woche**: Wochenbilanz Mo–So mit der KENNZAHLEN-Zeile im Format des Wochencheck-Skills, Abgleich mit dem Plan, Ausreißer-Nächte, bis zu drei Stellschrauben nach den festen Regeln des Wochenchecks, „Für den Wochencheck kopieren“ (WOCHENBILANZ). Sonntag und Montag als Karte auf der Startseite; abgeschlossene Wochen gehen an Fundus (ab 2.16 als Karte).
+- Startseiten-Navigation in zwei Reihen. Selbsttest 102/102.
+
 ## 2.6 (code 22) – 2026-12-12
 
 - **Körper-Alter** (Startseite → „Körper-Alter“): vergleicht Messwerte mit veröffentlichten Altersnormen und zeigt je Bereich ein Alter mit Spanne, dazu ein Gesamtalter (genauere Bereiche zählen mehr), den Verlauf je Monatsende und das Kalenderalter als Strich.
