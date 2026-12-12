@@ -74,6 +74,12 @@ public class FileBridge {
         OuraClient.login(activity, (ok, err) -> js("hlOuraDone", "'login'," + ok + "," + org.json.JSONObject.quote(err == null ? "" : err)));
     }
 
+    /** Wie ouraLogin, fragt aber zusaetzlich heart_health an (Gefaessalter, VO2max; seit v2.6). */
+    @android.webkit.JavascriptInterface
+    public void ouraLoginHeart() {
+        OuraClient.login(activity, (ok, err) -> js("hlOuraDone", "'login'," + ok + "," + org.json.JSONObject.quote(err == null ? "" : err)), true);
+    }
+
     /** Daten von start bis end im Hintergrund holen; fertig: window.hlOuraDone('fetch'), Inhalt per ouraTake(). */
     @android.webkit.JavascriptInterface
     public boolean ouraFetch(final String start, final String end) {

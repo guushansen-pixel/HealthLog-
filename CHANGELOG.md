@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.6 (code 22) – 2026-12-12
+
+- **Körper-Alter** (Startseite → „Körper-Alter“): vergleicht Messwerte mit veröffentlichten Altersnormen und zeigt je Bereich ein Alter mit Spanne, dazu ein Gesamtalter (genauere Bereiche zählen mehr), den Verlauf je Monatsende und das Kalenderalter als Strich.
+  - Augen: Nahpunkt aus dem Sehkraft-Trainer (Textzeile `SEHKRAFT-NAHPUNKT`, neu als `nahpunkt_cm`), Norm Hofstetter.
+  - Ohren: höchster gehörter Ton aus dem Körper-Labor 1.10 (`lab_hoer_khz`), Norm Wang et al. 2021.
+  - Gleichgewicht: Einbeinstand mit geschlossenen Augen, Test direkt auf der Seite (3 Pieptöne, Vollbild-Stopp, 3 Versuche, max. 45 s), Norm Springer et al. 2007.
+  - Gefäße: Oura-Gefäßalter; Fitness: Oura-VO₂max gegen die HUNT-Mittelwerte. Ohne Gefäßalter ersatzweise HRV gegen Ring-Normen (weite Spanne).
+  - Ohne Altersnorm, nur Verlauf (90 Tage): Reaktion, Sprung, Schwanken, BOLT, Luft anhalten, Ruhepuls.
+  - Normen für Männer/Frauen und Geburtsjahr einmal eingeben (nur auf dem Handy). Monatsnotiz per Gemini Nano, „Für Claude kopieren“ (`KOERPERALTER`-Text).
+  - Ändert sich das Gesamtalter, steht es als `koerperalter` in den Messwerten des Tages (für Fundus „Dein Jahr“).
+- **Oura:** „Ganzes Jahr laden“ (alle Nächte seit 1. Januar) und „Herz-Daten freischalten“ (neue Anmeldung mit `heart_health`; dann `daily_cardiovascular_age` → `gefaessalter`, `vO2_max` → `vo2max`, auch im OURA-Block). Ohne Freigabe läuft alles wie bisher.
+- Backup enthält das Körper-Alter (`kalter`). Selbsttest 86/86.
+
 ## 2.5 (code 21) – 2026-12-10
 
 - **Tagesform für Morgenblatt**: Der Briefkasten beantwortet `…/oura` mit den Oura-Werten der letzten 15 Nächte (Readiness, Schlaf, HRV, Ruhepuls, Temperatur), frisch von Oura geholt und 10 Minuten zwischengespeichert. Nur für Apps mit Daniels Signatur.

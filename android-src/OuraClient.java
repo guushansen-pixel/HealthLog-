@@ -45,6 +45,10 @@ final class OuraClient {
     static final String REDIRECT = "http://localhost:3000/callback";
     private static final int PORT = 3000;
     private static final String SCOPES = "daily heartrate personal spo2 workout";
+    // Seit v2.6 (Koerper-Alter): Gefaessalter und VO2max brauchen zusaetzlich heart_health.
+    // Nur auf Wunsch angefragt ("Herz-Daten freischalten"); fehlt die Freigabe, laeuft alles andere wie bisher.
+    private static final String SCOPES_HEART = SCOPES + " heart_health";
+    static final String[] HEART = { "daily_cardiovascular_age", "vO2_max" };
     static final String[] ENDPOINTS = { "sleep", "daily_sleep", "daily_readiness", "daily_activity", "daily_spo2", "daily_stress" };
     private static volatile ServerSocket server;
 
@@ -70,7 +74,9 @@ final class OuraClient {
     interface Done { void done(boolean ok, String err); }
 
     /** Browser zur Oura-Anmeldung oeffnen und auf den Rueckruf warten (max. 10 min). */
-    static void login(final Activity a, final Done cb) {
+    static void login(final Activity a, final Done cb) { login(a, cb, false); }
+
+    static void login(final Activity a, final Done cb, final boolean heart) {
         final SharedPreferences s = p(a);
         final String id = s.getString("id", ""), secret = s.getString("secret", "");
         if (id.isEmpty() || secret.isEmpty()) { cb.done(false, "Client-ID und Secret fehlen"); return; }
@@ -129,7 +135,7 @@ final class OuraClient {
             cb.done(err == null, err);
         }, "OuraLogin").start();
         Uri u = Uri.parse(AUTH + "?response_type=code&client_id=" + enc(id) + "&redirect_uri=" + enc(REDIRECT)
-                + "&scope=" + enc(SCOPES) + "&state=" + enc(state) + "&code_challenge=" + enc(challenge) + "&code_challenge_method=S256");
+                + "&scope=" + enc(heart ? SCOPES_HEART : SCOPES) + "&state=" + enc(state) + "&code_challenge=" + enc(challenge) + "&code_challenge_method=S256");
         a.runOnUiThread(() -> {
             try { a.startActivity(new Intent(Intent.ACTION_VIEW, u)); }
             catch (Exception e) { closeServer(); cb.done(false, "Kein Browser"); }
@@ -294,7 +300,17 @@ final class OuraClient {
     }
 
     /** Alle ENDPOINTS von start bis end (JJJJ-MM-TT) als {endpoint: [records], from, to}. Fehler: {error}. */
-    static String fetch(Context c, String start, String end) { return fetch(c, start, end, ENDPOINTS); }
+    static String fetch(Context c, String start, String end) {
+        String r = fetch(c, start, end, ENDPOINTS);
+        if (!p(c).getString("scope", "").contains("heart_health")) return r;
+        try {
+            JSONObject o = new JSONObject(r);
+            if (o.has("error")) return r;
+            JSONObject h = new JSONObject(fetch(c, start, end, HEART));
+            if (!h.has("error")) for (String ep : HEART) if (h.has(ep)) o.put(ep, h.get(ep));
+            return o.toString();
+        } catch (Exception e) { return r; }   // Herz-Werte sind Zugabe, nie ein Grund zum Abbruch
+    }
 
     /**
      * Seit v2.5 (Tagesform in Morgenblatt): kompakte Werte der letzten 15 Naechte

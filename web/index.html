@@ -92,6 +92,10 @@ input[type=number], input[type=time], input[type=text], textarea, select { backg
 #modal > div { border-radius: 24px 24px 0 0; box-shadow: 0 -10px 40px rgba(0,0,0,.4); }
 .simg td button { background: var(--field); border-radius: 10px; }
 .rtp { border: none; box-shadow: var(--shadow), inset 3px 0 0 var(--acc); }
+.ka-bar { position: relative; height: 10px; border-radius: 5px; background: var(--line); margin-top: 8px; }
+.ka-bar i { position: absolute; top: 0; bottom: 0; border-radius: 5px; background: var(--acc); opacity: .3; }
+.ka-bar b { position: absolute; top: -3px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: var(--acc); border: 2px solid var(--card); }
+.ka-bar s { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: currentColor; opacity: .45; }
 </style>
 </head>
 <body>
@@ -279,6 +283,8 @@ function metricsFromText(text, fallbackDate) {
     if (b.kind === 'SEHKRAFT') { if (+j.minutes) add(date, 'sehkraft_min', +j.minutes); continue; }
     for (const k in j) if (typeof j[k] === 'number' || typeof j[k] === 'boolean') put(date, k, j[k]);
   }
+  // Sehkraft-Nahpunkt (seit 2.6, fuers Koerper-Alter): steht nur als Textzeile im Export
+  for (const m of String(text || '').matchAll(/SEHKRAFT-NAHPUNKT (\d{4}-\d{2}-\d{2}) \| Nahpunkt (\d+(?:[.,]\d+)?) cm/g)) put(m[1], 'nahpunkt_cm', +m[2].replace(',', '.'));
   // Sorgenkompass: kein JSON, nur der Tagesexport (ein Zeitraum "bis" ist ein Wochenexport)
   const s = String(text || '').match(/^STRESS (\d{2})\.(\d{2})\.(\d{4})\s*$/m);
   if (s) {
@@ -633,6 +639,8 @@ function ouraDays(raw) {
     const a = x.spo2_percentage && x.spo2_percentage.average; if (a > 0) put(x.day, 'spo2', Math.round(a));
     if (x.breathing_disturbance_index != null) put(x.day, 'bdi', x.breathing_disturbance_index);
   }
+  for (const x of raw.daily_cardiovascular_age || []) if (x && x.day && x.vascular_age > 0) put(x.day, 'gefaessalter', x.vascular_age);
+  for (const x of raw.vO2_max || []) if (x && x.day && x.vo2_max > 0) put(x.day, 'vo2max', r1(x.vo2_max));
   for (const x of raw.daily_activity || []) { put(x.day, 'schritte', x.steps); put(x.day, 'kcal_aktiv', x.active_calories); }
   for (const x of raw.daily_stress || []) { if (x.stress_high != null) put(x.day, 'stress_hoch_min', Math.round(x.stress_high / 60)); if (x.recovery_high != null) put(x.day, 'erholung_hoch_min', Math.round(x.recovery_high / 60)); }
   return out;
@@ -683,7 +691,7 @@ function ouraStats(od, date) {
   return st;
 }
 const OURA_JSON_KEYS = ['schlaf_h', 'zeit_im_bett_h', 'tief_min', 'rem_min', 'leicht_min', 'wach_min', 'latenz_min', 'effizienz', 'bett_start', 'einschlafen', 'aufwachen',
-  'hrv', 'ruhepuls', 'atemfrequenz', 'readiness', 'schlafscore', 'temp_abw', 'spo2', 'schritte', 'kcal_aktiv', 'bdi', 'nadir_anteil', 'teile', 'stress_hoch_min'];
+  'hrv', 'ruhepuls', 'atemfrequenz', 'readiness', 'schlafscore', 'temp_abw', 'spo2', 'schritte', 'kcal_aktiv', 'bdi', 'nadir_anteil', 'teile', 'stress_hoch_min', 'gefaessalter', 'vo2max'];
 /** OURA-Block fuer den Tagesbericht oder '' (reine Funktion). */
 function ouraText(od, date) {
   const x = od[date]; if (!x) return '';
@@ -760,7 +768,9 @@ function ouraSettingsCard() {
     '<div class="muted small">' + Object.keys(db.oura.days).length + ' Tage gespeichert' + (db.oura.last ? ' · zuletzt ' + fmtWhen(db.oura.last) : '') + (db.oura.err ? ' · <span class="bad">' + esc(db.oura.err) + '</span>' : '') + '</div>' +
     (s.scope ? '<div class="muted small">Freigegeben: ' + esc(s.scope) + '</div>' : '') +
     (/scope/i.test(db.oura.err || '') ? '<div class="small" style="margin-top:4px">Oura hat nicht alle Bereiche freigegeben. Tippe „Neu anmelden“ und hake auf der Oura-Seite alle Bereiche an (vor allem Tageswerte/daily).</div>' : '') +
-    '<div class="row" style="margin-top:8px"><button class="grow primary" data-a="ourasync">Jetzt abrufen</button><button class="ghost" data-a="ouralogin">Neu anmelden</button><button class="ghost" data-a="ouralogout">Trennen</button></div>';
+    '<div class="row" style="margin-top:8px"><button class="grow primary" data-a="ourasync">Jetzt abrufen</button><button class="ghost" data-a="ouralogin">Neu anmelden</button><button class="ghost" data-a="ouralogout">Trennen</button></div>' +
+    '<div class="row" style="margin-top:8px"><button class="grow ghost" data-a="ourayear">Ganzes Jahr laden</button>' + (/heart_health/.test(s.scope || '') ? '' : '<button class="grow ghost" data-a="ouraheart">Herz-Daten freischalten</button>') + '</div>' +
+    '<div class="muted small" style="margin-top:4px">' + (/heart_health/.test(s.scope || '') ? 'Herz-Daten (Gefäßalter, VO₂max) sind freigegeben – fürs Körper-Alter.' : 'Herz-Daten: Gefäßalter und VO₂max fürs Körper-Alter. Dafür einmal neu anmelden und auf der Oura-Seite „Heart health“ zulassen.') + ' „Ganzes Jahr“ holt alle Nächte seit 1. Januar für den Jahresrückblick.</div>';
   else {
     h += '<div class="small">Einmal mit deiner Oura-App anmelden (Client-ID und Secret auf developer.ouraring.com/applications, Redirect-URI <code>http://localhost:3000/callback</code>). Client-ID und Secret gibst du hier selbst ein; sie bleiben nur auf diesem Gerät.</div>' +
       '<label class="f">Client-ID</label><input type="text" id="o-id" value="' + esc(ouraDraft.id) + '" autocomplete="off" autocapitalize="off" spellcheck="false">' +
@@ -834,7 +844,7 @@ let histT = 0;
 function publishHistorySoon() {
   if (!NATIVE || !NATIVE.publishHistory) return;
   clearTimeout(histT);
-  histT = setTimeout(() => { try { archiveInbox(); NATIVE.publishHistory(historyJson(inboxFor)); } catch (e) { /* naechstes Mal */ } }, 1500);
+  histT = setTimeout(() => { try { archiveInbox(); kaStamp(); NATIVE.publishHistory(historyJson(inboxFor)); } catch (e) { /* naechstes Mal */ } }, 1500);
 }
 function activeExp() { return db.exps.find(e => !e.study && !e.closed && addDays(e.start, e.days - 1) >= today() && e.start <= today()) || null; }
 function expHomeCard() {
@@ -1411,8 +1421,232 @@ function photoDraw() {
   };
 }
 
+// ---------------------------------------------------------------- Koerper-Alter (2.6)
+// Jeder Bereich vergleicht einen Messwert mit veroeffentlichten Altersnormen und liefert
+// ein Alter mit Spanne. Wo es fuer Handy-Messungen keine belastbare Norm gibt (Reaktion,
+// Sprung, BOLT, Apnoe, Ruhepuls), zeigt die Seite nur den Verlauf, kein Alter.
+const KA_K = 'healthlog.kalter.v1';
+db.kalter = Object.assign({ einbein: [], notes: {}, stamp: null }, load(KA_K, {}));
+function saveKa() { store(KA_K, db.kalter); }
+const kaN1 = x => String(Math.round(x * 10) / 10).replace('.', ',');
+const kaClamp = (x, a, b) => Math.max(a, Math.min(b, x));
+/** Lineare Interpolation in pts [[x, y], ...] (x aufsteigend), an den Enden festgehalten. */
+function kaInterp(pts, x) {
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; return y0 + (y1 - y0) * (x - x0) / (x1 - x0); }
+  return pts[pts.length - 1][1];
+}
+function kaMedian(a) { if (!a.length) return null; const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+/** Neuester Wert eines Feldes aus db.metrics bis asOf (hoechstens `days` Tage alt). */
+function kaLatest(key, asOf, days) {
+  for (let i = 0; i <= days; i++) { const d = addDays(asOf, -i), m = db.metrics[d]; if (m && typeof m[key] === 'number') return { v: m[key], date: d }; }
+  return null;
+}
+/** Median eines Oura-Feldes der letzten n Tage bis asOf (mind. min Werte). */
+function kaOura(key, asOf, n, min) {
+  const od = db.oura.days || {}, v = []; let last = null;
+  for (let i = 0; i < n; i++) { const d = addDays(asOf, -i), x = od[d]; if (x && typeof x[key] === 'number' && x[key] > 0) { v.push(x[key]); if (!last) last = d; } }
+  return v.length >= min ? { v: kaMedian(v), n: v.length, date: last } : null;
+}
+function kaEinbein(asOf) {
+  const e = db.kalter.einbein.filter(x => x.date <= asOf && x.date > addDays(asOf, -366)).sort((a, b) => a.date < b.date ? -1 : 1).pop();
+  return e ? { v: e.best, date: e.date } : null;
+}
+// Normen. Quellen stehen in der App unter jedem Bereich.
+// Springer et al. 2007 (J Geriatr Phys Ther 30:8), Einbeinstand Augen zu, bester von 3 Versuchen, alle Teilnehmer:
+const KA_EINBEIN = [[1.8, 85], [3.2, 75], [4.5, 65], [8.3, 55], [12.8, 45], [15.0, 29]];
+// HUNT-Fitnessstudie (NTNU, Nes et al.): mittlere VO2max (ml/kg/min) je Altersgruppe; 30-39 interpoliert.
+const KA_VO2 = { m: [[34, 75], [39, 65], [42, 55], [47, 45], [50.5, 35], [54, 25]], w: [[27, 75], [31, 65], [34, 55], [38, 45], [40.5, 35], [43, 25]] };
+// Naechtliche HRV (RMSSD) von 510 000 Ring-Nutzern (Ultrahuman 2026): Maenner 52 ms in den 20ern, 36 ms in den 60ern; Frauen 46 / 32.
+const KA_HRV = { m: [[36, 65], [52, 25]], w: [[32, 65], [46, 25]] };
+// Hoechster gehoerter Ton -> Alter (Wang et al. 2021, Extended high-frequency audiometry, PMC8394048:
+// 16 kHz hoeren unter 30 alle, 31-40 64 %, 41-50 39 %; 14 kHz 41-50 80 %, 51-60 59 %, 61-70 45 %).
+const KA_HOER = [[16, 35, 20, 45], [14, 50, 38, 62], [12, 62, 50, 75], [0, 72, 60, 80]];
+const KA_AREAS = [
+  { id: 'augen', name: 'Augen', icon: '👁', what: 'Nahpunkt aus dem Sehkraft-Trainer',
+    src: 'Hofstetter 1950: Akkommodationsbreite im Mittel 18,5 − 0,3 × Alter dpt (Minimum 15 − 0,25 × Alter, Maximum 25 − 0,4 × Alter). Akkommodation = 100 / Nahpunkt in cm, gemessen mit deiner üblichen Brille.',
+    help: 'Die Akkommodation lässt mit den Jahren bei allen nach; aufhalten lässt sie sich nach heutigem Wissen nicht. Das Gabor-Training im Sehkraft-Trainer verbessert in Studien das Lesen in der Nähe (Polat 2012), weniger den Nahpunkt selbst.',
+    calc(asOf) {
+      const r = kaLatest('nahpunkt_cm', asOf, 365); if (!r || !(r.v > 0)) return null;
+      const A = 100 / r.v;
+      const age = kaClamp((18.5 - A) / 0.3, 18, 70), lo = kaClamp((15 - A) / 0.25, 18, age), hi = kaClamp((25 - A) / 0.4, age, 72);
+      return { age, lo, hi, val: 'Nahpunkt ' + kaN1(r.v) + ' cm (' + kaN1(A) + ' dpt)', date: r.date };
+    } },
+  { id: 'ohren', name: 'Ohren', icon: '👂', what: 'höchster gehörter Ton aus dem Hörtest im Körper-Labor',
+    src: 'Wang et al. 2021 (Hochton-Audiometrie, 296 Ohren): 16 kHz hören unter 30 alle, mit 31–40 noch 64 %, mit 41–50 39 %; 14 kHz mit 51–60 noch 59 %. Der Handy-Test ist nicht geeicht und reicht nur bis 16 kHz – deshalb nur grob.',
+    help: 'Hohe Töne gehen zuerst verloren und kommen nicht zurück. Was nachweislich schützt: Lärm meiden oder Gehörschutz bei Konzerten, Maschinen, lauten Kopfhörern.',
+    calc(asOf) {
+      const r = kaLatest('lab_hoer_khz', asOf, 365); if (!r) return null;
+      const row = KA_HOER.find(x => r.v >= x[0]);
+      return { age: row[1], lo: row[2], hi: row[3], val: 'höchster Ton ' + r.v + ' kHz', date: r.date };
+    } },
+  { id: 'balance', name: 'Gleichgewicht', icon: '🦩', what: 'Einbeinstand mit geschlossenen Augen (Test hier auf der Seite)',
+    src: 'Springer et al. 2007 (549 Erwachsene, Einbeinstand mit Augen zu, bester von 3 Versuchen): 18–39 J. 15,0 s · 40–49 J. 12,8 s · 50–59 J. 8,3 s · 60–69 J. 4,5 s · 70–79 J. 3,2 s. Die Streuung ist groß.',
+    help: 'Gleichgewicht ist der Bereich, der am schnellsten auf Übung reagiert: In Studien verbessert regelmäßiges Gleichgewichtstraining den Einbeinstand schon nach 6–12 Wochen (Lesinski et al. 2015).',
+    calc(asOf) {
+      const r = kaEinbein(asOf); if (!r) return null;
+      const age = kaInterp(KA_EINBEIN, r.v), lo = kaInterp(KA_EINBEIN, r.v * 1.6), hi = kaInterp(KA_EINBEIN, r.v / 1.6);
+      return { age, lo: Math.min(lo, age), hi: Math.max(hi, age), val: 'Einbeinstand ' + kaN1(r.v) + ' s', date: r.date };
+    } },
+  { id: 'gefaesse', name: 'Gefäße', icon: '🫀', what: 'Gefäßalter von Oura (Pulswellen am Finger)',
+    src: 'Oura schätzt das Gefäßalter aus der Pulswellengeschwindigkeit, die der Ring nachts misst. Oura veröffentlicht keine Fehlerspanne; angenommen sind ± 4 Jahre. Gezeigt wird der Median der letzten 30 Tage.',
+    help: 'Die Pulswellengeschwindigkeit sinkt in Studien vor allem mit Ausdauertraining, weniger Salz und gutem Blutdruck.',
+    calc(asOf) {
+      const r = kaOura('gefaessalter', asOf, 30, 5); if (!r) return null;
+      return { age: r.v, lo: r.v - 4, hi: r.v + 4, val: 'Oura-Gefäßalter ' + Math.round(r.v) + ' (' + r.n + ' Tage)', date: r.date };
+    } },
+  { id: 'fitness', name: 'Fitness', icon: '🚴', what: 'VO₂max von Oura',
+    src: 'HUNT-Fitnessstudie (NTNU, Nes et al.): mittlere VO₂max je Altersgruppe, Männer 54 (20er) · 47 (40er) · 42 (50er) · 39 (60er), Frauen 43 · 38 · 34 · 31 ml/kg/min. Fitness-Alter = Alter, für das dein Wert der Durchschnitt wäre. Die Uhr-/Ring-Schätzung liegt oft ± 3 daneben.',
+    help: 'Die VO₂max ist der Wert, der sich am stärksten trainieren lässt: 4×4-Intervalle (4 min hart, 3 min locker) heben sie in Studien der HUNT-Gruppe in 8–10 Wochen um etwa 5–10 %.',
+    calc(asOf, sex) {
+      const r = kaOura('vo2max', asOf, 90, 1); if (!r) return null;
+      const t = KA_VO2[sex] || KA_VO2.m, age = kaInterp(t, r.v);
+      return { age, lo: Math.min(age, kaInterp(t, r.v + 3)), hi: Math.max(age, kaInterp(t, r.v - 3)), val: 'VO₂max ' + kaN1(r.v) + ' ml/kg/min', date: r.date };
+    } },
+  { id: 'hrv', name: 'Herz-Rhythmus', icon: '〰️', what: 'nächtliche HRV von Oura (nur wenn kein Gefäßalter da ist)',
+    src: 'Nächtliche HRV (RMSSD) von 510 000 Ring-Nutzern (Ultrahuman 2026): Männer im Mittel 52 ms in den 20ern und 36 ms in den 60ern, Frauen 46 und 32 ms. Die HRV streut zwischen Menschen sehr stark – darum eine weite Spanne und wenig Gewicht.',
+    help: 'Die HRV folgt Schlaf, Alkohol, Stress und Ausdauer. Deine eigenen Zusammenhänge stehen unter „Was hilft?“.',
+    calc(asOf, sex, have) {
+      if (have.gefaesse) return null;
+      const r = kaOura('hrv', asOf, 30, 14); if (!r) return null;
+      const t = KA_HRV[sex] || KA_HRV.m, slope = (t[0][1] - t[1][1]) / (t[1][0] - t[0][0]);   // Jahre je ms
+      const age = kaClamp(t[1][1] + (t[1][0] - r.v) * slope, 20, 80);
+      return { age, lo: kaClamp(age - 8 * slope, 20, age), hi: kaClamp(age + 8 * slope, age, 85), val: 'HRV ' + Math.round(r.v) + ' ms (Median ' + r.n + ' Nächte)', date: r.date };
+    } }];
+// Ohne Altersnorm: nur Verlauf. [Feld, Name, Einheit, Quelle, besser: +1 hoeher / -1 niedriger]
+const KA_TREND = [['lab_reaktion_ms', 'Reaktion', 'ms', 'Körper-Labor', -1], ['lab_sprung_cm', 'Sprung', 'cm', 'Körper-Labor', 1], ['lab_balance_mg', 'Schwanken', 'mg', 'Körper-Labor', -1],
+  ['bolt_s', 'BOLT', 's', 'Breathe Well', 1], ['apnoe_max_s', 'Luft anhalten', 's', 'Breathe Well', 1], ['oura:ruhepuls', 'Ruhepuls', '/min', 'Oura', -1]];
+function kaTrendVal(key, asOf) {
+  if (key.startsWith('oura:')) { const r = kaOura(key.slice(5), asOf, 30, 7); return r ? { v: r.v, date: r.date } : null; }
+  return kaLatest(key, asOf, 120);
+}
+/** Koerper-Alter am Tag asOf (rein bis auf die gespeicherten Daten). */
+function kaCompute(asOf, sex) {
+  sex = sex || db.settings.kaSex || 'm';
+  const areas = [], have = {};
+  for (const a of KA_AREAS) { const r = a.calc(asOf, sex, have); if (r) { have[a.id] = true; areas.push(Object.assign({ id: a.id }, r)); } }
+  if (areas.length < 2) return { areas, overall: null };
+  let sw = 0, s = 0;
+  for (const r of areas) { const sdv = Math.max(2, (r.hi - r.lo) / 4); r.w = 1 / (sdv * sdv); sw += r.w; s += r.w * r.age; }
+  const age = s / sw, sdT = Math.max(2, 1 / Math.sqrt(sw));
+  return { areas, overall: { age, lo: age - 2 * sdT, hi: age + 2 * sdT } };
+}
+function kaCalAge() { const j = +db.settings.kaJahr; return j > 1900 ? new Date().getFullYear() - j : null; }
+/** Monatsenden der letzten 12 Monate plus heute, je mit Gesamtwert (oder null). */
+function kaMonths(asOf) {
+  const out = [], d0 = new Date(asOf + 'T12:00');
+  for (let i = 11; i >= 0; i--) {
+    const end = new Date(d0.getFullYear(), d0.getMonth() - i + 1, 0, 12), key = dstr(end) > asOf ? asOf : dstr(end);
+    const r = kaCompute(key);
+    out.push({ m: key.slice(0, 7), date: key, age: r.overall ? r.overall.age : null });
+  }
+  return out;
+}
+/** Neuen Gesamtwert als Messwert ablegen (nur wenn er sich geaendert hat): so sieht ihn Fundus im Jahresrueckblick. */
+function kaStamp() {
+  if (!db.settings.kaSex) return;
+  const r = kaCompute(today()); if (!r.overall) return;
+  const a = Math.round(r.overall.age), st = db.kalter.stamp;
+  if (st && st.age === a && st.n === r.areas.length) return;
+  db.kalter.stamp = { date: today(), age: a, n: r.areas.length }; saveKa();
+  db.metrics[today()] = Object.assign(db.metrics[today()] || {}, { koerperalter: a, koerperalter_bereiche: r.areas.length }); saveMetrics();
+}
+function kaSpark(months, cal) {
+  const pts = months.filter(x => x.age != null); if (pts.length < 2) return '';
+  const vals = pts.map(x => x.age).concat(cal ? [cal] : []), lo = Math.floor(Math.min(...vals) - 2), hi = Math.ceil(Math.max(...vals) + 2);
+  const W = 300, H = 90, X = i => 8 + i * (W - 16) / (months.length - 1), Y = v => 8 + (hi - v) * (H - 24) / (hi - lo);
+  let g = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" style="max-width:420px;display:block;margin-top:6px">';
+  if (cal) g += '<line x1="8" x2="' + (W - 8) + '" y1="' + Y(cal) + '" y2="' + Y(cal) + '" stroke="currentColor" stroke-opacity=".3" stroke-dasharray="4 4"/><text x="8" y="' + (Y(cal) + (Y(cal) > H / 2 ? -4 : 11)) + '" font-size="9" text-anchor="start" fill="currentColor" fill-opacity=".55">Kalenderalter ' + cal + '</text>';
+  const line = months.map((x, i) => x.age == null ? null : [X(i), Y(x.age)]).filter(Boolean);
+  g += '<polyline fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linejoin="round" points="' + line.map(p => p.join(',')).join(' ') + '"/>';
+  line.forEach(p => { g += '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="3" fill="var(--acc)"/>'; });
+  months.forEach((x, i) => { if (i % 2 === months.length % 2 || i === months.length - 1) g += '<text x="' + X(i) + '" y="' + (H - 3) + '" font-size="9" text-anchor="middle" fill="currentColor" fill-opacity=".55">' + KA_MON[+x.m.slice(5) - 1] + '</text>'; });
+  return g + '</svg>';
+}
+const KA_MON = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+/** Balken mit Spanne: lo-hi als Band, Schaetzung als Punkt, Kalenderalter als Strich (Achse 20-80). */
+function kaBar(r, cal) {
+  const x = v => kaClamp((v - 20) / 60 * 100, 0, 100);
+  return '<div class="ka-bar"><i style="left:' + x(r.lo) + '%;width:' + Math.max(2, x(r.hi) - x(r.lo)) + '%"></i>' + (cal ? '<s style="left:' + x(cal) + '%"></s>' : '') + '<b style="left:' + x(r.age) + '%"></b></div>';
+}
+function kaAgeTxt(r) { return r.age <= 29.5 && r.lo <= 20 ? 'unter 30' : r.age >= 69.5 ? '70+' : '≈ ' + Math.round(r.age); }
+/** Text fuer Claude oder als Grundlage der Monatsnotiz. */
+function kaText(asOf) {
+  const r = kaCompute(asOf), cal = kaCalAge(), L = ['KOERPERALTER ' + asOf + (cal ? ' · Kalenderalter ' + cal : '')];
+  if (r.overall) L.push('Gesamt: ' + Math.round(r.overall.age) + ' (Spanne ' + Math.round(r.overall.lo) + '–' + Math.round(r.overall.hi) + ', aus ' + r.areas.length + ' Bereichen)');
+  for (const a of r.areas) { const d = KA_AREAS.find(x => x.id === a.id); L.push(d.name + ': ' + Math.round(a.age) + ' (' + Math.round(a.lo) + '–' + Math.round(a.hi) + ') · ' + a.val + ' · ' + a.date); }
+  for (const t of KA_TREND) { const v = kaTrendVal(t[0], asOf); if (v) L.push(t[1] + ' (ohne Altersnorm): ' + kaN1(v.v) + ' ' + t[2] + ' · ' + v.date); }
+  return L.join('\n');
+}
+function kaNotePrompt(asOf) {
+  const prev = kaCompute(addDays(asOf, -30));
+  return 'Schreibe eine kurze Monatsnotiz auf Deutsch, 2 bis 3 Sätze, in der Du-Form. Thema: das geschätzte Körper-Alter. ' +
+    'Nutze nur die Zahlen unten, erfinde nichts dazu, stelle keine Diagnose und gib keine medizinischen Ratschläge. Nenne, was sich gegenüber dem Vormonat bewegt hat, und welcher Bereich am jüngsten oder ältesten wirkt.\n\n' +
+    kaText(asOf) + (prev.overall ? '\nVor 30 Tagen gesamt: ' + Math.round(prev.overall.age) : '\nVor 30 Tagen: noch kein Gesamtwert');
+}
+let kaTry = null;   // laufender Einbeinstand-Test {tries: [], t0, timer, phase}
+function kaBeep(hz, ms) {
+  try { const C = window.AudioContext || window.webkitAudioContext; const c = kaBeep.c || (kaBeep.c = new C()), o = c.createOscillator(), g = c.createGain();
+    o.frequency.value = hz; g.gain.value = 0.15; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + ms / 1000); } catch (e) { /* ohne Ton */ }
+}
+const KA_MAX_S = 45;
+function kaEinbeinDialog() {
+  kaTry = { tries: [], phase: 'intro' };
+  const draw = () => {
+    const t = kaTry, n = t.tries.length;
+    let h = '<h3>Einbeinstand, Augen zu</h3>';
+    if (t.phase === 'intro' || t.phase === 'pause') {
+      if (t.phase === 'intro') h += '<div class="small">Auf ein Bein stellen, Arme vor der Brust verschränken, das Handy dabei an die Brust halten. Nach dem Start kommen drei Pieptöne – beim dritten die Augen schließen.<br><br>Sobald du das Bein absetzt, das Standbein verrutscht, die Arme löst oder die Augen öffnest: <b>irgendwo auf den Bildschirm tippen</b>. Nach ' + KA_MAX_S + ' s ist Schluss. Drei Versuche, der beste zählt.</div>';
+      if (n) h += '<div class="small" style="margin-top:8px">Bisher: ' + t.tries.map(s => kaN1(s) + ' s').join(' · ') + '</div>';
+      h += '<button class="block primary" id="ka-go">' + (n ? 'Versuch ' + (n + 1) + ' von 3' : 'Start') + '</button>';
+      if (n) h += '<button class="block ghost" id="ka-end">Mit ' + n + (n === 1 ? ' Versuch' : ' Versuchen') + ' speichern</button>';
+      h += '<button class="block ghost" id="ka-x">Abbrechen</button>';
+    } else {
+      h += '<div id="ka-tap" style="position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--bg)">' +
+        '<div class="big" id="ka-sec" style="font-size:56px">' + (t.phase === 'count' ? '…' : '0,0') + '</div><div class="muted small" id="ka-hint">' + (t.phase === 'count' ? 'Gleich geht es los' : 'Tippen = Stopp') + '</div></div>';
+    }
+    openModal(h, () => {
+      const q = id => $(id);
+      if (q('ka-go')) q('ka-go').onclick = start;
+      if (q('ka-end')) q('ka-end').onclick = save;
+      if (q('ka-x')) q('ka-x').onclick = () => { kaTry = null; closeModal(); };
+      if (q('ka-tap')) q('ka-tap').onclick = stop;
+    });
+  };
+  const start = () => {
+    kaTry.phase = 'count'; draw(); let k = 0;
+    const step = () => {
+      if (!kaTry || kaTry.phase !== 'count') return;
+      k++; kaBeep(k < 3 ? 660 : 990, k < 3 ? 120 : 300);
+      if (k < 3) { kaTry.timer = setTimeout(step, 1000); return; }
+      kaTry.phase = 'run'; kaTry.t0 = performance.now(); draw();
+      kaTry.timer = setInterval(() => {
+        const s = (performance.now() - kaTry.t0) / 1000, el = $('ka-sec');
+        if (el) el.textContent = Math.min(s, KA_MAX_S).toFixed(1).replace('.', ',');
+        if (s >= KA_MAX_S) stop();
+      }, 100);
+    };
+    kaTry.timer = setTimeout(step, 700);
+  };
+  const stop = () => {
+    const t = kaTry; if (!t || (t.phase !== 'run' && t.phase !== 'count')) return;
+    clearTimeout(t.timer); clearInterval(t.timer);
+    if (t.phase === 'run') { t.tries.push(Math.round(Math.min(KA_MAX_S, (performance.now() - t.t0) / 1000) * 10) / 10); kaBeep(440, 200); }
+    t.phase = 'pause';
+    if (t.tries.length >= 3) save(); else draw();
+  };
+  const save = () => {
+    const t = kaTry; if (!t || !t.tries.length) return;
+    const best = Math.max(...t.tries);
+    db.kalter.einbein = db.kalter.einbein.filter(x => x.date !== today()).concat([{ date: today(), best, tries: t.tries }]);
+    saveKa(); kaTry = null; closeModal(); kaStamp(); render('kalter');
+  };
+  draw();
+}
+let kaNoteBusy = false, kaOpen = null;
+
 // ---------------------------------------------------------------- Backup
-function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps, routines: db.routines, oura: db.oura.days, forecasts: db.fc }); }
+function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps, routines: db.routines, oura: db.oura.days, forecasts: db.fc, kalter: db.kalter }); }
 function importText(text) {
   let d; try { d = JSON.parse(text); } catch (e) { return 'Kein gültiger Export (kein JSON).'; }
   if (!d || d.app !== 'healthlog' || !d.days || typeof d.days !== 'object' || Array.isArray(d.days)) return 'Das ist kein HealthLog-Export.';
@@ -1422,6 +1656,7 @@ function importText(text) {
   if (Array.isArray(d.routines) && d.routines.every(r => r && r.id && Array.isArray(r.steps))) { db.routines = d.routines; saveRoutines(); }
   if (d.oura && typeof d.oura === 'object' && !Array.isArray(d.oura)) { db.oura.days = d.oura; saveOura(); }
   if (d.forecasts && typeof d.forecasts === 'object' && !Array.isArray(d.forecasts)) { db.fc = d.forecasts; store(FC_KF, db.fc); }
+  if (d.kalter && typeof d.kalter === 'object' && Array.isArray(d.kalter.einbein)) { db.kalter = Object.assign({ einbein: [], notes: {}, stamp: null }, d.kalter); saveKa(); }
   return null;
 }
 function exportDialog() {
@@ -1511,7 +1746,7 @@ VIEWS.home = () => {
     '<button class="block' + (NATIVE && NATIVE.inbox ? '' : ' primary') + '" data-a="copy">' + (NATIVE && NATIVE.inbox ? 'Nur HealthLog kopieren' : 'Für Health-OS kopieren') + '</button>' +
     '<div class="muted small" style="margin-top:6px">Danach in der Claude-App den Health-OS-Chat öffnen und einfügen. Geht auch mehrmals am Tag.</div>' +
     '<button class="block" data-a="share">Teilen …</button></div>' + reportCard(d);
-  h += '<div class="nav"><button data-a="go" data-v="history">Verlauf</button><button data-a="go" data-v="insights">Was hilft?</button><button data-a="go" data-v="settings">Einstellungen</button></div>';
+  h += '<div class="nav"><button data-a="go" data-v="history">Verlauf</button><button data-a="go" data-v="insights">Was hilft?</button><button data-a="go" data-v="kalter">Körper-Alter</button><button data-a="go" data-v="settings">Einstellungen</button></div>';
   view.innerHTML = h;
 };
 let insOut = null;
@@ -1576,6 +1811,72 @@ VIEWS.history = () => {
   }
   view.innerHTML = h + '</div>';
 };
+VIEWS.kalter = () => {
+  archiveInbox(); kaStamp();
+  const s = db.settings, cal = kaCalAge(), r = kaCompute(today());
+  let h = '';
+  if (!s.kaSex || !cal) h += '<div class="card"><h2>Für den Vergleich</h2><div class="small">Die Normen unterscheiden Männer und Frauen und brauchen dein Kalenderalter. Beides bleibt nur auf diesem Handy.</div>' +
+    '<label class="f">Normen für</label><div class="chips">' + chip('Männer', s.kaSex === 'm' ? 'on' : '', 'kasex', 'm') + chip('Frauen', s.kaSex === 'w' ? 'on' : '', 'kasex', 'w') + '</div>' +
+    '<label class="f">Geburtsjahr</label><input type="number" class="short" inputmode="numeric" id="ka-jahr" placeholder="z. B. 1980" value="' + esc(s.kaJahr || '') + '"></div>';
+  h += '<div class="card"><h2>Dein Körper-Alter</h2>';
+  if (r.overall) {
+    const o = r.overall, d = cal ? cal - Math.round(o.age) : null;
+    h += '<div class="row"><div class="big grow">' + Math.round(o.age) + '<span class="small muted"> Jahre</span></div><div class="muted small" style="text-align:right">Spanne ' + Math.round(o.lo) + '–' + Math.round(o.hi) +
+      (cal ? '<br>Kalenderalter ' + cal : '') + '</div></div>' + kaBar(o, cal) +
+      (d != null ? '<div class="small" style="margin-top:8px">' + (Math.abs(d) < 2 ? 'Etwa wie dein Kalenderalter.' : d > 0 ? '<span class="' + (o.hi < cal ? 'good' : 'acc') + '">Rund ' + Math.round(d) + ' Jahre jünger</span> als dein Kalenderalter.' : '<span class="' + (o.lo > cal ? 'bad' : '') + '">Rund ' + Math.round(-d) + ' Jahre älter</span> als dein Kalenderalter.') +
+        (cal && o.lo <= cal && cal <= o.hi ? ' <span class="muted">Liegt noch innerhalb der Spanne.</span>' : '') + '</div>' : '') +
+      '<div class="muted small" style="margin-top:4px">Aus ' + r.areas.length + ' Bereichen; genauere Bereiche zählen mehr.</div>';
+  } else h += '<div class="small">Noch zu wenig Messungen: Mindestens zwei Bereiche brauchen einen Wert' + (r.areas.length ? ' (bisher: ' + r.areas.map(a => KA_AREAS.find(x => x.id === a.id).name).join(', ') + ')' : '') + '. Am schnellsten geht der Einbeinstand hier unten.</div>';
+  const mon = kaMonths(today());
+  if (mon.filter(x => x.age != null).length >= 2) h += '<div class="muted small" style="margin-top:12px">Verlauf, je Monatsende</div>' + kaSpark(mon, cal) + '<div class="muted small">Kommt ein Bereich neu dazu, kann die Linie auch deshalb springen.</div>';
+  h += '</div>';
+
+  h += '<div class="card"><h2>Bereiche</h2>';
+  const have = {}; r.areas.forEach(a => { have[a.id] = a; });
+  for (const a of KA_AREAS) {
+    if (a.id === 'hrv' && have.gefaesse) continue;
+    const x = have[a.id], open = kaOpen === a.id;
+    h += '<div class="item" data-a="kaopen" data-v="' + a.id + '" style="display:block"><div class="row"><span style="font-size:20px">' + a.icon + '</span><div class="grow"><b>' + a.name + '</b><div class="muted small">' +
+      (x ? esc(x.val) + ' · ' + dLabel(x.date) : 'noch kein Wert') + '</div></div>' + (x ? '<b>' + kaAgeTxt(x) + '</b>' : '<span class="muted small">' + (open ? '▴' : '▾') + '</span>') + '</div>' +
+      (x ? kaBar(x, cal) : '');
+    if (open) {
+      h += '<div class="small" style="margin-top:8px">' + (x ? 'Spanne ' + Math.round(x.lo) + '–' + Math.round(x.hi) + ' Jahre. ' : '') + 'Messwert: ' + a.what + '.</div>' +
+        (!x ? '<div class="small acc" style="margin-top:4px">' + KA_HOW[a.id] + '</div>' : '') +
+        '<div class="muted small" style="margin-top:6px"><b>Norm:</b> ' + a.src + '</div><div class="small" style="margin-top:6px"><b>Was es bewegt:</b> ' + a.help + '</div>';
+    }
+    if (a.id === 'balance') h += '<button class="block' + (x ? ' ghost' : ' primary') + '" data-a="kaein" style="margin-top:8px">Einbeinstand testen (etwa 2 min)</button>';
+    h += '</div>';
+  }
+  h += '<div class="muted small" style="margin-top:6px">Tippen zeigt Norm, Quelle und was den Wert bewegt.</div></div>';
+
+  const tr = KA_TREND.map(t => { const now = kaTrendVal(t[0], today()), was = now && kaTrendVal(t[0], addDays(today(), -90)); return { t, now, was }; }).filter(x => x.now);
+  h += '<div class="card"><h2>Ohne Altersnorm – nur dein Verlauf</h2>';
+  if (tr.length) h += tr.map(({ t, now, was }) => {
+    const dv = was && was.date !== now.date ? now.v - was.v : null, good = dv != null && Math.sign(dv) === t[4], same = dv == null || Math.abs(dv) < Math.abs(now.v) * 0.03;
+    return '<div class="item"><div class="grow">' + t[1] + '<div class="muted small">' + t[3] + ' · ' + dLabel(now.date) + '</div></div><b>' + kaN1(now.v) + ' ' + t[2] + '</b>' +
+      (dv != null ? '<span class="small ' + (same ? 'muted' : good ? 'good' : 'bad') + '" style="margin-left:8px">' + (same ? '≈' : (dv > 0 ? '▲ ' : '▼ ') + kaN1(Math.abs(dv))) + '</span>' : '') + '</div>';
+  }).join('') + '<div class="muted small" style="margin-top:6px">Pfeil: Vergleich mit dem Wert vor 90 Tagen. Für Handy-Reaktion, Sprung und Atem-Tests gibt es keine Altersnormen, die zur Messung passen – deshalb kein Alter.</div>';
+  else h += '<div class="muted small">Noch keine Werte. Reaktion, Sprung und Schwanken kommen aus dem Morgen-Check im Körper-Labor, BOLT und Luft anhalten aus Breathe Well.</div>';
+  h += '</div>';
+
+  const notes = Object.keys(db.kalter.notes).sort().reverse(), mk = today().slice(0, 7), st = HlNano.status();
+  h += '<div class="card"><h2>Monatsnotiz</h2>' + notes.slice(0, 6).map(m => '<div class="item" style="display:block"><b class="small">' + KA_MON[+m.slice(5) - 1] + ' ' + m.slice(0, 4) + '</b><div class="small">' + esc(db.kalter.notes[m]) + '</div></div>').join('');
+  if (!notes.length) h += '<div class="muted small">Einmal im Monat schreibt Gemini Nano auf dem Handy zwei, drei Sätze dazu, was sich bewegt hat. Nichts verlässt das Gerät.</div>';
+  if (r.overall && st === 'bereit') h += '<button class="block' + (db.kalter.notes[mk] ? ' ghost' : ' primary') + '" data-a="kanote">' + (kaNoteBusy ? 'Schreibe …' : db.kalter.notes[mk] ? 'Notiz für ' + KA_MON[+mk.slice(5) - 1] + ' neu schreiben' : 'Notiz für ' + KA_MON[+mk.slice(5) - 1] + ' schreiben') + '</button>';
+  else if (r.overall) h += '<div class="muted small" style="margin-top:6px">Gemini Nano: ' + esc(st) + '.</div>';
+  h += '<button class="block ghost" data-a="kacopy">Für Claude kopieren</button></div>';
+  h += '<div class="muted small" style="margin:0 4px 16px">Eine Schätzung aus wenigen, teils ungeeichten Handy-Messungen und groben Bevölkerungsnormen – kein medizinischer Befund. Spannend ist vor allem der eigene Verlauf.</div>';
+  view.innerHTML = h;
+  const ji = $('ka-jahr');
+  if (ji) ji.onchange = () => { const v = +ji.value; if (v > 1900 && v <= new Date().getFullYear()) { db.settings.kaJahr = v; store(K.set, db.settings); render('kalter'); } };
+};
+const KA_HOW = {
+  augen: 'Im Sehkraft-Trainer den Nahpunkt messen – der Wert kommt von selbst hierher.',
+  ohren: 'Im Körper-Labor den Hörtest machen (ab Version 1.10 kommt der höchste gehörte Ton hierher). Kopfhörer, gleiche Lautstärke wie beim letzten Mal.',
+  balance: 'Unten „Einbeinstand testen“ tippen.',
+  gefaesse: 'Kommt von Oura, wenn die Herz-Daten freigegeben sind: Einstellungen → Oura → „Herz-Daten freischalten“. Gibt es für deinen Ring kein Gefäßalter, rechnet HealthLog stattdessen mit der HRV.',
+  fitness: 'Kommt von Oura (Cardio-Fitness), wenn die Herz-Daten freigegeben sind: Einstellungen → Oura → „Herz-Daten freischalten“. Oura braucht dafür ein paar Spaziergänge mit Ring.',
+  hrv: 'Kommt automatisch von Oura, sobald 14 Nächte der letzten 30 Tage da sind.' };
 VIEWS.settings = () => {
   const s = db.settings;
   view.innerHTML = '<div class="card"><h2>Protein</h2><label class="f" style="margin-top:0">Untergrenze (g pro Tag)</label><input type="number" class="short" inputmode="numeric" data-f="ziel" value="' + s.ziel + '">' +
@@ -1776,6 +2077,30 @@ Object.assign(ACT, {
     ouraMsg = 'Browser öffnet sich – dort bei Oura anmelden und zulassen, dann zurück zu HealthLog.'; render('settings');
     NATIVE.ouraLogin();
   },
+  ouraheart() {
+    if (!NATIVE || !NATIVE.ouraLoginHeart) { ouraMsg = 'Geht erst mit HealthLog 2.6 auf dem Handy.'; render('settings'); return; }
+    ouraMsg = 'Browser öffnet sich – bei Oura anmelden und auch „Heart health“ zulassen, dann zurück zu HealthLog.'; render('settings');
+    NATIVE.ouraLoginHeart();
+  },
+  ourayear() {
+    if (ouraBusy) return;
+    const start = today().slice(0, 4) + '-01-01', end = addDays(today(), 1);
+    if (window.HL_FAKE_OURA) { ouraBusy = true; setTimeout(() => window.hlOuraDone('fetch', true, ''), 50); return; }
+    if (!NATIVE || !NATIVE.ouraFetch) return;
+    ouraBusy = !!NATIVE.ouraFetch(start, end);
+    ouraMsg = ouraBusy ? 'Hole alle Nächte seit 1. Januar … (kann eine Minute dauern)' : 'Gerade beschäftigt, gleich nochmal.'; rerender();
+  },
+  kasex(v) { db.settings.kaSex = v === 'w' ? 'w' : 'm'; store(K.set, db.settings); render('kalter'); },
+  kaopen(v) { kaOpen = kaOpen === v ? null : v; render('kalter'); },
+  kaein() { kaEinbeinDialog(); },
+  kacopy(v, el) { copyText(kaText(today()), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; }); },
+  kanote() {
+    if (kaNoteBusy) return;
+    kaNoteBusy = true; render('kalter');
+    const mk = today().slice(0, 7);
+    HlNano.prompt(kaNotePrompt(today())).then(t => { t = String(t || '').trim(); if (t) { db.kalter.notes[mk] = t.slice(0, 600); saveKa(); } })
+      .catch(() => {}).then(() => { kaNoteBusy = false; if ((location.hash || '').slice(1) === 'kalter') render('kalter'); });
+  },
   ouralogout() { if (NATIVE && NATIVE.ouraLogout) NATIVE.ouraLogout(); ouraMsg = 'Getrennt. Die gespeicherten Werte bleiben.'; render('settings'); },
   rtopen(v) { rtId = v; rtPrompt = null; location.hash = '#routine'; },
   rtpick(v) { rtId = v; rtPrompt = null; clearTimeout(rtTimer); render('routine'); },
@@ -1862,7 +2187,7 @@ Object.assign(ACT, {
 function render(name) {
   if (!VIEWS[name]) name = 'home';
   const home = name === 'home';
-  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : name === 'routine' ? 'Routine' : name === 'backup' ? 'Sicherung' : 'Einstellungen';
+  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : name === 'routine' ? 'Routine' : name === 'backup' ? 'Sicherung' : name === 'kalter' ? 'Körper-Alter' : 'Einstellungen';
   $('hl').textContent = '‹'; $('hl').onclick = home ? ACT.prev : () => history.back();
   $('hr').textContent = home && cur < today() ? '›' : ''; $('hr').onclick = home ? ACT.next : null;
   VIEWS[name]();
@@ -2074,6 +2399,31 @@ function hlTests() {
     const b = stAutoLog(Object.assign({}, e, a), dt => Object.assign({ '2026-12-04': ev }, tx)[dt], '2026-12-04');
     t('Auto-Studie: heute nach der Sitzung abgehakt', b.log['2026-12-04'] === true && b.alog['2026-12-04'] === true);
   }
+  // Koerper-Alter (2.6)
+  { const svM = db.metrics, svO = db.oura.days, svK = db.kalter, svS = db.settings.kaSex;
+    t('KA: Interpolation festgehalten', kaInterp([[0, 10], [10, 20]], 5) === 15 && kaInterp([[0, 10], [10, 20]], -3) === 10 && kaInterp([[0, 10], [10, 20]], 99) === 20);
+    t('KA: Einbeinstand nach Springer', Math.round(kaInterp(KA_EINBEIN, 8.3)) === 55 && kaInterp(KA_EINBEIN, 30) === 29 && Math.round(kaInterp(KA_EINBEIN, 4.5)) === 65);
+    t('KA: Fitness nach HUNT', Math.round(kaInterp(KA_VO2.m, 47)) === 45 && Math.round(kaInterp(KA_VO2.w, 34)) === 55);
+    const mt = metricsFromText('SEHKRAFT-NAHPUNKT 2026-12-04 | Nahpunkt 33.3 cm (3 dpt) | Messungen 32, 33, 35 cm\n\nKOERPERLABOR 2026-12-05 (Sa)\nHöchster gehörter Ton: 14 kHz\n\nKOERPERLABOR-JSON-START\n{"datum":"2026-12-05","lab_hoer_khz":14}\nKOERPERLABOR-JSON-ENDE', '2026-12-05');
+    t('KA: Nahpunkt aus dem Sehkraft-Text, Hörgrenze aus JSON', mt['2026-12-04'].nahpunkt_cm === 33.3 && mt['2026-12-05'].lab_hoer_khz === 14, JSON.stringify(mt));
+    const od = ouraDays({ daily_cardiovascular_age: [{ day: '2026-12-01', vascular_age: 38 }], vO2_max: [{ day: '2026-12-01', vo2_max: 46.27 }] });
+    t('KA: Oura-Gefäßalter und VO2max gelesen', od['2026-12-01'].gefaessalter === 38 && od['2026-12-01'].vo2max === 46.3, JSON.stringify(od));
+    db.metrics = { '2026-11-20': { nahpunkt_cm: 33.3 }, '2026-11-25': { lab_hoer_khz: 14 } };
+    db.oura.days = {}; for (let i = 0; i < 30; i++) db.oura.days[addDays('2026-12-01', -i)] = { hrv: 44 };
+    db.kalter = { einbein: [{ date: '2026-11-28', best: 12.8, tries: [10, 12.8] }], notes: {}, stamp: null }; db.settings.kaSex = 'm';
+    const r = kaCompute('2026-12-01'), ar = id => r.areas.find(x => x.id === id);
+    t('KA: Augen nach Hofstetter (33 cm -> ~52)', Math.round(ar('augen').age) === 52 && ar('augen').lo < 52 && ar('augen').hi > 52, JSON.stringify(ar('augen')));
+    t('KA: Ohren 14 kHz -> ~50, Einbein 12,8 s -> 45, HRV 44 ms -> 45', ar('ohren').age === 50 && Math.round(ar('balance').age) === 45 && ar('hrv').age === 45);
+    t('KA: Gesamt liegt zwischen den Bereichen, Augen zählen am meisten', r.overall && r.overall.age > 45 && r.overall.age < 52 && r.overall.lo < r.overall.age && ar('augen').w > ar('hrv').w, JSON.stringify(r.overall));
+    db.oura.days['2026-12-01'].gefaessalter = 40; for (let i = 1; i < 6; i++) db.oura.days[addDays('2026-12-01', -i)].gefaessalter = 40;
+    const r2 = kaCompute('2026-12-01');
+    t('KA: Gefäßalter ersetzt die HRV-Schätzung', r2.areas.some(x => x.id === 'gefaesse' && x.age === 40) && !r2.areas.some(x => x.id === 'hrv'));
+    t('KA: zu alte Werte zählen nicht', !kaCompute('2027-12-30').overall);
+    t('KA: ein Bereich reicht nicht für ein Gesamtalter', (db.metrics = { '2026-11-20': { nahpunkt_cm: 33.3 } }, db.oura.days = {}, db.kalter.einbein = [], !kaCompute('2026-12-01').overall));
+    const tx = (db.metrics = { '2026-11-20': { nahpunkt_cm: 33.3 }, '2026-11-25': { lab_hoer_khz: 14, lab_reaktion_ms: 290 } }, kaText('2026-12-01'));
+    t('KA: Text für Claude mit Bereichen und Verlauf ohne Norm', tx.startsWith('KOERPERALTER 2026-12-01') && tx.includes('Gesamt: ') && tx.includes('Augen: 52') && tx.includes('Reaktion (ohne Altersnorm): 290 ms'), tx);
+    t('KA: Auftrag an Nano ohne Rat, nur die Zahlen', /keine medizinischen Ratschläge/.test(kaNotePrompt('2026-12-01')) && /erfinde nichts/.test(kaNotePrompt('2026-12-01')));
+    db.metrics = svM; db.oura.days = svO; db.kalter = svK; if (svS) db.settings.kaSex = svS; else delete db.settings.kaSex; }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };
