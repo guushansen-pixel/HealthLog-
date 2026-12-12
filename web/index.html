@@ -229,11 +229,13 @@ function inboxFor(date) {
   try { return JSON.parse(NATIVE.inbox(date)) || {}; } catch (e) { return {}; }
 }
 // Reine Formatfunktion: Kopfzeile, HEALTHLOG-Text, dann die Lieferungen in fester Reihenfolge.
-function reportText(d, ziel, inbox, od) {
+function reportText(d, ziel, inbox, od, sc) {
   const parts = HOS_APPS.filter(a => inbox[a[0]] && inbox[a[0]].text).map(a => inbox[a[0]].text.trim());
   const names = HOS_APPS.filter(a => inbox[a[0]] && inbox[a[0]].text).map(a => a[1]);
   const oura = ouraText(od || (db.oura ? db.oura.days : {}), d.datum);
   if (oura) { parts.unshift(oura); names.unshift('Oura'); }
+  const scr = scText(sc || db.screen, d.datum);
+  if (scr) { parts.splice(oura ? 1 : 0, 0, scr); names.splice(oura ? 1 : 0, 0, 'Bildschirm'); }
   return 'HEALTHOS-TAG ' + d.datum + ' (' + WD[wd(d.datum)] + ') · HealthLog' + (names.length ? ' + ' + names.join(', ') : '') +
     '\n\n' + [logText(d, ziel)].concat(parts, [fcReportText(d.datum)].filter(Boolean)).join('\n\n');
 }
@@ -325,6 +327,7 @@ const HABITS = [
   ['protein_ok', 'Protein erreicht', r => r.protein_ok], ['koffein_spaet', 'Kaffee ab 14 Uhr', r => r.koffein_spaet], ['arbeit_spaet', 'Arbeitsende nach 19 Uhr', r => r.arbeit_spaet],
   ['me_time', 'Me-Time ≥ 60 min', r => r.me_time], ['experiment_ok', 'Experiment umgesetzt', r => r.experiment_ok],
   ['essen_spaet', 'Letzte Mahlzeit ab 20 Uhr', r => r.essen_spaet], ['fett_tag', 'Fett-Tag', r => r.fett_tag], ['ballast_ok', 'Ballaststoffe ≥ 30 g', r => r.ballast_ok], ['bett_spaet', 'Ins Bett nach 23:30 (Oura)', r => r.bett_spaet],
+  ['handy_abend', 'Handy abends ≥ 45 min', r => r.handy_abend], ['handy_spaet', 'Handy nach 23 Uhr ≥ 15 min', r => r.handy_spaet],
 ];
 // [Feld, Name, besser: +1 hoeher / -1 niedriger, lag, Einheit]
 const OUTCOMES = [
@@ -356,10 +359,13 @@ function dayRow(d, met, ziel) {
   if (r.lb_abend === undefined && r.lb_stimmung_a !== undefined) r.lb_abend = true;
   return r;
 }
-function rowsAll(days, metrics, ziel, oura) {
-  const od = oura || (db.oura ? db.oura.days : {});
-  const dates = new Set(Object.keys(days || {}).concat(Object.keys(metrics || {}), Object.keys(od))), rows = {};
+function rowsAll(days, metrics, ziel, oura, screen) {
+  const od = oura || (db.oura ? db.oura.days : {}), sc = screen || db.screen || {};
+  const dates = new Set(Object.keys(days || {}).concat(Object.keys(metrics || {}), Object.keys(od), Object.keys(sc))), rows = {};
   dates.forEach(dt => { rows[dt] = Object.assign({}, od[dt] || {}, dayRow(days[dt], metrics[dt], ziel)); });
+  // Bildschirm am Abend von dt (21-3 Uhr) gehoert zur Nacht nach dt, wie bett_spaet
+  for (const dt in sc) { const x = sc[dt], r = rows[dt]; if (!x || !x.komplett || x.abend_min == null) continue;
+    r.handy_abend_min = x.abend_min; r.handy_spaet_min = x.spaet_min || 0; r.handy_abend = x.abend_min >= SC_ABEND; r.handy_spaet = (x.spaet_min || 0) >= SC_SPAET; }
   // Bettzeit gehoert zur Nacht nach dem Tag: steht im Oura-Eintrag des Folgetags
   for (const dt in rows) { const nx = od[addDays(dt, 1)]; if (nx && nx.bett_start) rows[dt].bett_spaet = nx.bett_start >= '23:30' || nx.bett_start < '12:00'; }
   return rows;
@@ -435,6 +441,7 @@ const FC_LEVERS = [
   ['handy_draussen', 'Handy draußen', 'Handy im Schlafzimmer', 'g'], ['stress_uebung', 'Stress-Übung', 'ohne Stress-Übung', 'g'],
   ['kraft', 'Krafttraining', 'kein Krafttraining', 'x'], ['cardio', 'Cardio/4x4', 'kein Cardio', 'x'], ['padel', 'Padel', 'kein Padel', 'x'],
   ['arbeit_spaet', 'Arbeitsende nach 19 Uhr', 'Arbeitsende vor 19 Uhr', 'x'],
+  ['handy_abend', 'Handy abends ≥ 45 min', 'Handy abends unter 45 min', 'b'],
 ];
 const FC_MIN = 6, FC_LAMBDA = 4, FC_KF = 'healthlog.forecast.v1';
 /** Eigener Schnitt des Ziels über die 14 Tage bis einschließlich t (mind. 5 Werte) oder null. */
@@ -749,6 +756,89 @@ window.hlOuraDone = (kind, ok, err) => {
   else { const n = ouraMerge(db.oura.days, j); db.oura.last = Date.now(); db.oura.err = ''; ouraMsg = n ? 'Oura: ' + n + ' Tage aktualisiert.' : 'Oura: nichts Neues.'; }
   saveOura(); rerender();
 };
+// ---------------------------------------------------------------- Bildschirmzeit (seit v2.8)
+// android-src/ScreenTime.java liest nur Bildschirm an/aus (keine App-Namen). Je Tag D:
+// tag_min, abend_min (D 21 Uhr bis D+1 3 Uhr = Abend vor der Nacht nach D), spaet_min (ab 23 Uhr),
+// letzte (letztes Ausschalten im Abendfenster), komplett (Fenster vorbei). Test: window.HL_FAKE_SCREEN.
+const SC_K = 'healthlog.screen.v1', SC_ABEND = 45, SC_SPAET = 15;
+db.screen = load(SC_K, {});
+function saveScreen() { try { localStorage.setItem(SC_K, JSON.stringify(db.screen)); } catch (e) { /* egal */ } }
+function scGranted() { if (window.HL_FAKE_SCREEN) return true; try { return !!(NATIVE && NATIVE.screenGranted && NATIVE.screenGranted()); } catch (e) { return false; } }
+/** Rohdaten {datum: {...}} einmischen; ein komplettes Fenster wird nicht mehr ueberschrieben. Gibt die Zahl neuer/geaenderter Tage. */
+function scMerge(store, j) {
+  let n = 0;
+  for (const dt in j) {
+    const x = j[dt]; if (!x || typeof x !== 'object' || !/^\d{4}-\d\d-\d\d$/.test(dt)) continue;
+    if (store[dt] && store[dt].komplett) continue;
+    if (JSON.stringify(store[dt]) !== JSON.stringify(x)) { store[dt] = x; n++; }
+  }
+  return n;
+}
+let scErr = '';
+function scSync() {
+  if (!scGranted()) return 0;
+  let j = null;
+  try { j = window.HL_FAKE_SCREEN ? JSON.parse(JSON.stringify(window.HL_FAKE_SCREEN)) : JSON.parse(NATIVE.screenTime(10)); } catch (e) { j = null; }
+  if (!j || j.error) { scErr = j ? j.error : 'Fehler'; return 0; }
+  scErr = ''; const n = scMerge(db.screen, j); if (n) saveScreen(); return n;
+}
+function hmin(m) { return m == null ? '–' : m >= 60 ? Math.floor(m / 60) + ':' + String(Math.round(m % 60)).padStart(2, '0') + ' h' : Math.round(m) + ' min'; }
+/** Block fuer den Tagesbericht von Tag date: der Abend davor (komplett) samt Tageszeit des Vortags. */
+function scText(sc, date) {
+  const y = addDays(date, -1), x = sc && sc[y];
+  if (!x || !x.komplett || x.abend_min == null) return '';
+  const j = { datum: y, handy_abend_min: x.abend_min, handy_spaet_min: x.spaet_min || 0 };
+  if (x.letzte) j.handy_letzte = x.letzte;
+  if (x.tag_min != null) j.bildschirm_min = x.tag_min;
+  return 'BILDSCHIRM ' + y + ' (' + WD[wd(y)] + ') · Abend und Nacht danach\n' +
+    'Handy abends (21–3 Uhr): ' + hmin(x.abend_min) + ', davon nach 23 Uhr ' + hmin(x.spaet_min || 0) + (x.letzte ? ', zuletzt aus ' + x.letzte : '') +
+    (x.tag_min != null ? ' | Tag gesamt ' + hmin(x.tag_min) : '') + '\n\nBILDSCHIRM-JSON-START\n' + JSON.stringify(j) + '\nBILDSCHIRM-JSON-ENDE';
+}
+function scHomeCard() {
+  if (!scGranted()) return '';
+  const y = db.screen[addDays(cur, -1)], t = db.screen[cur];
+  if (!y && !t) return scErr ? '<div class="card small muted">Bildschirmzeit: ' + esc(scErr) + '</div>' : '';
+  const prev = []; for (let i = 2; i <= 15; i++) { const z = db.screen[addDays(cur, -i)]; if (z && z.komplett && z.abend_min != null) prev.push(z.abend_min); }
+  const avg = prev.length >= 5 ? Math.round(mean(prev)) : null;
+  let h = '<div class="card"><h2>Handy am Abend</h2>';
+  if (y && y.abend_min != null) h += '<div class="row"><div class="big grow" style="font-size:22px">' + hmin(y.abend_min) + '</div><div class="muted small" style="text-align:right">' +
+    (cur === today() ? 'gestern' : dLabel(addDays(cur, -1))) + ' 21–3 Uhr' + (y.letzte ? '<br>zuletzt aus ' + esc(y.letzte) : '') + '</div></div>' +
+    '<div class="muted small">' + (y.spaet_min ? 'nach 23 Uhr ' + hmin(y.spaet_min) + ' · ' : '') + (avg != null ? 'dein Schnitt ' + hmin(avg) : 'Schnitt ab 5 Abenden') + (y.komplett ? '' : ' · läuft noch') + '</div>';
+  if (t && t.tag_min != null) h += '<div class="muted small" style="margin-top:4px">' + (cur === today() ? 'Heute bisher' : 'Ganzer Tag') + ': ' + hmin(t.tag_min) + ' Bildschirm an</div>';
+  return h + '</div>';
+}
+/** Karte fuer "Was hilft?": letzte Abende und der Vergleich mit der Nacht danach. */
+function scInsightsCard(rows) {
+  const days = Object.keys(db.screen).filter(d => db.screen[d].komplett && db.screen[d].abend_min != null).sort();
+  if (!scGranted() && !days.length) return '';
+  let h = '<div class="card"><h2>Handy am Abend</h2>';
+  if (!days.length) return h + '<div class="muted small">Noch kein vollständiger Abend gemessen. Ab morgen früh steht hier der erste.</div></div>';
+  const last = days.slice(-7), mx = Math.max(60, ...last.map(d => db.screen[d].abend_min));
+  h += last.map(d => { const x = db.screen[d]; return '<div class="row small" style="gap:8px"><span style="width:44px">' + WD[wd(d)] + ' ' + +d.slice(8) + '.</span><span class="grow" style="background:var(--line);border-radius:6px;height:10px;position:relative"><span style="position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:' + (x.abend_min >= SC_ABEND ? 'var(--warn,#E8B04B)' : 'var(--acc)') + ';width:' + Math.round(x.abend_min / mx * 100) + '%"></span></span><span style="width:52px;text-align:right">' + hmin(x.abend_min) + '</span><span class="muted" style="width:40px;text-align:right">' + (x.letzte || '') + '</span></div>'; }).join('');
+  const outs = OUTCOMES.filter(o => ['hrv', 'schlaf_h', 'latenz_min', 'effizienz', 'readiness'].includes(o[0]));
+  const hs = HABITS.filter(x => x[0] === 'handy_abend' || x[0] === 'handy_spaet');
+  const short = s => s.replace(/ \(Oura\)| nachts/g, '');
+  let cmp = '';
+  hs.forEach(hb => {
+    const res = outs.map(o => [o, compare(rows, hb, o, 4)]).filter(x => x[1]);
+    if (!res.length) return;
+    const n = res[0][1];
+    cmp += '<div class="small" style="margin-top:10px"><b>' + esc(hb[1]) + '</b> <span class="muted">' + n.nWith + ' Abende · sonst ' + n.nWithout + '</span></div>' +
+      res.map(([o, r]) => { const grey = r.nWith < 10 || r.nWithout < 10, cls = grey || Math.abs(r.d) < 0.2 ? 'muted' : r.better ? 'good' : 'bad';
+        return '<div class="row small"><span class="grow">' + esc(short(o[1])) + '</span><span class="' + cls + '">' + f1(r.with) + ' · sonst ' + f1(r.without) + esc(o[4]) + '</span></div>'; }).join('');
+  });
+  h += '<div class="small" style="margin-top:10px"><b>Die Nacht danach</b></div>' +
+    (cmp || '<div class="muted small">Für einen Vergleich braucht es mindestens 4 Abende je Seite mit Oura-Werten.</div>') +
+    '<div class="muted small" style="margin-top:6px">Gezählt wird nur „Bildschirm an“, keine Apps. Grau = unter 10 Abenden je Seite, noch kein Muster. Grenze ' + SC_ABEND + ' min (21–3 Uhr) bzw. ' + SC_SPAET + ' min nach 23 Uhr.</div>';
+  return h + '</div>';
+}
+function scSettingsCard() {
+  if (!NATIVE || !NATIVE.screenGranted) return '';
+  const ok = scGranted();
+  return '<div class="card"><h2>Bildschirmzeit</h2><div class="small">' + (ok ? 'Freigabe erteilt ✓ ' + (scErr ? '<span class="bad">' + esc(scErr) + '</span>' : '<span class="muted">· ' + Object.keys(db.screen).length + ' Tage gespeichert</span>') :
+    'HealthLog kann messen, wie lange dein Bildschirm abends an war, und es mit deinem Schlaf vergleichen. Gelesen wird nur „Bildschirm an/aus“, keine Apps, nichts verlässt das Handy.') + '</div>' +
+    (ok ? '' : '<button class="block primary" data-a="scgrant" style="margin-top:8px">Freigabe erteilen</button><div class="muted small" style="margin-top:6px">Öffnet „Zugriff auf Nutzungsdaten“: dort HealthLog einschalten und zurückkommen.</div>') + '</div>';
+}
 function ouraHomeCard() {
   const s = ouraStatus(), x = db.oura.days[cur];
   if (!s || (!s.connected && !x)) return '';
@@ -1181,6 +1271,7 @@ function copyText(text, done) {
 
 // ---------------------------------------------------------------- Aktionen
 const ACT = {
+  scgrant() { if (NATIVE && NATIVE.screenSettings) NATIVE.screenSettings(); },
   prev() { cur = addDays(cur, -1); follow = false; render('home'); },
   next() { if (cur < today()) { cur = addDays(cur, 1); follow = cur === today(); render('home'); } },
   flag(k) { mut(d => { const v = cycle(d[k]); if (v === undefined) delete d[k]; else d[k] = v; }); },
@@ -2110,6 +2201,7 @@ VIEWS.home = () => {
   if (window.HL_TEST) h += '<div class="card small" id="selftest">Selbsttest: ' + HL_TEST.ok + ' OK, ' + HL_TEST.fail + ' Fehler</div>';
   if (cur === today()) h += rtHomeCard();
   h += ouraHomeCard();
+  h += scHomeCard();
   h += fcHomeCard();
 
   h += '<div class="card"><h2>Protein</h2><div class="row"><div class="big grow">' + Math.round(sum) + ' g</div><div class="muted small">Untergrenze ' + s.ziel + ' g' +
@@ -2156,8 +2248,9 @@ VIEWS.home = () => {
 let insOut = null;
 VIEWS.insights = () => {
   archiveInbox();
+  scSync();
   const rows = rowsAll(db.days, db.metrics, db.settings.ziel), dates = Object.keys(rows).sort();
-  let h = '';
+  let h = scInsightsCard(rows);
   // Experimente
   const a = activeExp();
   h += '<div class="card"><h2>Experimente</h2>';
@@ -2291,8 +2384,8 @@ VIEWS.settings = () => {
     '<div class="row" style="margin-top:8px"><input type="text" id="t-was" placeholder="Name" class="grow"><input type="number" id="t-g" placeholder="g" class="short" inputmode="decimal"><button data-a="addtpl">+</button></div></div>' +
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
-    ouraSettingsCard() +
-    '<div class="muted small">HealthLog v2.7 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    ouraSettingsCard() + scSettingsCard() +
+    '<div class="muted small">HealthLog v2.8 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -2622,6 +2715,7 @@ document.addEventListener('visibilitychange', () => {
   publishSoon();
   bkAuto(false);
   ouraSync(false);
+  if (scSync()) rerender();
 });
 
 // ---------------------------------------------------------------- Selbsttest
@@ -2632,6 +2726,13 @@ function hlTests() {
     flohsamen: true, supps_ok: true, meditation_ok: false, reveri_ok: false, atmung_ok: false, lesen_ok: true, alkohol: false, abends_gearbeitet: false,
     gewicht: 85.9, stress_n: 3, me_time_min: 120, arbeitsende: '18:40', training_typ: 'Tag A' };
   { const dd = emptyDay('2026-12-02'); const rt = reportText(dd, 135, { 'com.daniel.gymcoach': { text: 'GYMCOACH 2026-12-02\nBankdrücken', at: 1 }, 'com.daniel.koerperlabor': { text: 'KOERPERLABOR 2026-12-02', at: 1 }, 'com.fremd.app': { text: 'X', at: 1 } }, {});
+    { const S0 = { '2026-12-01': { tag_min: 190, abend_min: 52, spaet_min: 12, letzte: '23:41', komplett: true }, '2026-12-02': { tag_min: 80, abend_min: 20, komplett: false } };
+      const st = scText(S0, '2026-12-02');
+      t('Bildschirm: Block fuer den Vorabend', st.startsWith('BILDSCHIRM 2026-12-01') && st.includes('52 min, davon nach 23 Uhr 12 min, zuletzt aus 23:41 | Tag gesamt 3:10 h') && st.includes('"handy_abend_min":52') && scText(S0, '2026-12-03') === '', st.slice(0, 120));
+      const m = {}; scMerge(m, S0); const n2 = scMerge(m, { '2026-12-01': { abend_min: 5, komplett: true }, '2026-12-02': { tag_min: 300, abend_min: 70, spaet_min: 20, komplett: true } });
+      t('Bildschirm: komplette Abende bleiben, laufende werden ersetzt', m['2026-12-01'].abend_min === 52 && m['2026-12-02'].abend_min === 70 && n2 === 1);
+      const rw = rowsAll({}, {}, 135, { '2026-12-02': { hrv: 40 } }, S0);
+      t('Bildschirm: Abend zaehlt zur Nacht danach', rw['2026-12-01'].handy_abend === true && rw['2026-12-01'].handy_spaet === false && rw['2026-12-02'].handy_abend === undefined && HABITS.some(h => h[0] === 'handy_abend')); }
     t('Tagesbericht: Kopf, Reihenfolge, nur bekannte Apps', rt.startsWith('HEALTHOS-TAG 2026-12-02') && rt.includes('HealthLog + Körper-Labor, Gym-Coach') && rt.indexOf('HEALTHLOG 2026-12-02') < rt.indexOf('KOERPERLABOR') && rt.indexOf('KOERPERLABOR') < rt.indexOf('GYMCOACH') && !rt.includes('\nX'), rt.slice(0, 80)); }
   { const svD = db.days, svM = db.metrics, svO = db.oura.days;
     db.days = { '2026-12-01': Object.assign(emptyDay('2026-12-01'), { training_typ: 'Tag A', supps_ok: true }), '2026-12-02': emptyDay('2026-12-02') };
@@ -2885,6 +2986,7 @@ route();
 publishSoon();
 bkAuto(false);
 ouraSync(false);
+if (scSync()) rerender();
 </script>
 </body>
 </html>

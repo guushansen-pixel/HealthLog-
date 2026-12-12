@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8 (code 25) – 2026-12-12
+
+- **Bildschirmzeit**: `android-src/ScreenTime.java` liest aus Androids Nutzungsprotokoll nur Bildschirm an/aus (keine App-Namen). Je Tag: Minuten am Abend (21–3 Uhr), davon nach 23 Uhr, letztes Ausschalten, Tag gesamt. Freigabe „Zugriff auf Nutzungsdaten“ erteilt Daniel selbst (Karte in den Einstellungen). Gespeichert in `healthlog.screen.v1`, Abruf beim Öffnen und Zurückkommen (Android hält die Ereignisse nur einige Tage).
+- Startseite: Karte „Handy am Abend“ (gestern, zuletzt aus, eigener Schnitt, heute bisher). „Was hilft?“: letzte 7 Abende als Balken, Vergleich der Nacht danach (HRV, Einschlafdauer, Effizienz, Schlafdauer, Readiness) für ≥ 45 min abends und ≥ 15 min nach 23 Uhr; neue Gewohnheiten `handy_abend`, `handy_spaet` (Abend zählt zur Nacht danach), Hebel in der Abendprognose.
+- Tagesbericht: Block BILDSCHIRM für den Vorabend (Format im Debrief-Skill). Skills debrief (auch neue Collection `labor` für Laborwerte) und wochencheck ergänzt. Selbsttest 106/106.
+
 ## 2.7.1 (code 24) – 2026-12-12
 
 - **Ballaststoffe schätzt HealthLog selbst**: Vorlagen bekommen einmalig einen Wert (Skyr-Bowl 4 g ohne Flohsamen, Brot Pute/Käse 3 g, Proteinriegel 3 g, Shakes/Skyr/Quark/Eier 0 g – Anhaltswerte wie im Debrief-Skill), Mahlzeiten ohne Wert werden aus dem Namen geschätzt (Hinweise plus Lebensmittel-Tabelle, Mengen in g werden gelesen). Unbekanntes bleibt offen. Ein geleertes Vorlagenfeld bleibt leer.

@@ -54,6 +54,16 @@ public class FileBridge {
     @android.webkit.JavascriptInterface
     public void publishHistory(String json) { if (json != null && json.length() < 8000000) HealthOsInbox.publishHistory(activity, json); }
 
+    // ---- Bildschirmzeit (seit v2.8): nur Bildschirm an/aus, siehe ScreenTime.java ----
+    @android.webkit.JavascriptInterface
+    public boolean screenGranted() { return ScreenTime.granted(activity); }
+
+    @android.webkit.JavascriptInterface
+    public void screenSettings() { activity.runOnUiThread(() -> ScreenTime.openSettings(activity)); }
+
+    @android.webkit.JavascriptInterface
+    public String screenTime(int days) { return ScreenTime.json(activity, Math.max(1, Math.min(days, 30))); }
+
     // ---- Oura (seit v1.6): einziger Netzzugriff, siehe OuraClient.java ------
     private String ouraResult = null;
     private volatile boolean ouraBusy = false;

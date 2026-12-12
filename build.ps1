@@ -19,8 +19,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$VersionName = '2.7.1',
-    [int]$VersionCode = 24,
+    [string]$VersionName = '2.8',
+    [int]$VersionCode = 25,
     [switch]$Release,
     [switch]$Install
 )
@@ -62,6 +62,8 @@ $manifest = [System.IO.File]::ReadAllText($manifestPath)
 # Routinen (seit v1.4): die Apps, die HealthLog der Reihe nach oeffnet, sichtbar machen.
 $manifest = Replace-Once $manifest '<application' @'
 <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <!-- Bildschirmzeit (seit v2.8): Freigabe erteilt Daniel selbst unter "Zugriff auf Nutzungsdaten" (ScreenTime.java) -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- Oura-Abruf (seit v1.6): einziger Netzzugriff, nur api/cloud.ouraring.com (OuraClient.java) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <queries>
@@ -107,8 +109,11 @@ $manifest = Replace-Once $manifest '</activity>' @'
             android:authorities="com.daniel.healthlog.inbox"
             android:exported="true" />
 '@.TrimEnd() '</activity>'
+if ($manifest.IndexOf('xmlns:tools=') -lt 0) {
+    $manifest = Replace-Once $manifest 'xmlns:android="http://schemas.android.com/apk/res/android"' 'xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"' 'manifest-Namespace tools'
+}
 Write-TextNoBom -Path $manifestPath -Content $manifest
-foreach ($f in 'HealthOsInbox', 'BackupHub', 'OuraClient', 'HlAi', 'MealPhoto') {
+foreach ($f in 'HealthOsInbox', 'BackupHub', 'OuraClient', 'HlAi', 'MealPhoto', 'ScreenTime') {
     $src = [System.IO.File]::ReadAllText((Join-Path $ProjectRoot "android-src\$f.java"))
     $src = Replace-Once $src 'package __PACKAGE__;' "package $PackageId;" "package-Platzhalter in $f"
     Write-TextNoBom -Path (Join-Path $javaDir "$f.java") -Content $src
