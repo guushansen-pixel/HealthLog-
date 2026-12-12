@@ -149,7 +149,8 @@ const FLAGS = [
   ['flohsamen', 'Flohsamen', true], ['supps_ok', 'Supps', true], ['meditation_ok', 'Meditation', true],
   ['reveri_ok', 'Reveri', true], ['atmung_ok', 'Atmung', true], ['lesen_ok', 'Gestern Abend gelesen', true],
   ['alkohol', 'Alkohol', true], ['abends_gearbeitet', 'Abends gearbeitet', true],
-  ['handy_draussen', 'Handy draußen', false], ['fett_tag', 'Fett-Tag', false], ['experiment_ok', 'Experiment umgesetzt', false]];
+  ['handy_draussen', 'Handy draußen', false], ['fett_tag', 'Fett-Tag', false], ['experiment_ok', 'Experiment umgesetzt', false],
+  ['sofa_eingenickt', 'Sofa eingenickt', false], ['krampf_nacht', 'Wadenkrampf letzte Nacht', false], ['krampf_belastung', 'Krampf nach Belastung', false]];
 const TRAINING = ['Tag A', 'Tag B', '4x4', 'Padel', 'Ruhetag'];
 const ME_TIME = [0, 30, 60, 90, 120, 150, 180];
 
@@ -328,6 +329,7 @@ const HABITS = [
   ['me_time', 'Me-Time ≥ 60 min', r => r.me_time], ['experiment_ok', 'Experiment umgesetzt', r => r.experiment_ok],
   ['essen_spaet', 'Letzte Mahlzeit ab 20 Uhr', r => r.essen_spaet], ['fett_tag', 'Fett-Tag', r => r.fett_tag], ['ballast_ok', 'Ballaststoffe ≥ 30 g', r => r.ballast_ok], ['bett_spaet', 'Ins Bett nach 23:30 (Oura)', r => r.bett_spaet],
   ['handy_abend', 'Handy abends ≥ 45 min', r => r.handy_abend], ['handy_spaet', 'Handy nach 23 Uhr ≥ 15 min', r => r.handy_spaet],
+  ['sofa_eingenickt', 'Auf dem Sofa eingenickt', r => r.sofa_eingenickt], ['stress_hoch', 'Stress ≥ 4', r => r.stress_hoch],
 ];
 // [Feld, Name, besser: +1 hoeher / -1 niedriger, lag, Einheit]
 const OUTCOMES = [
@@ -338,6 +340,7 @@ const OUTCOMES = [
   ['lab_reaktion_ms', 'Reaktion morgens (Körper-Labor)', -1, 1, ' ms'],
   ['hrv', 'HRV nachts (Oura)', 1, 1, ' ms'], ['ruhepuls', 'Ruhepuls nachts (Oura)', -1, 1, ''], ['latenz_min', 'Einschlafdauer (Oura)', -1, 1, ' min'],
   ['effizienz', 'Schlafeffizienz (Oura)', 1, 1, ' %'], ['schlaf_h', 'Schlafdauer (Oura)', 1, 1, ' h'], ['readiness', 'Readiness (Oura)', 1, 1, ''],
+  ['krampf_nacht_pct', 'Wadenkrampf in der Nacht danach', -1, 1, ' %'],
 ];
 /** Ein Tag als flache Zeile: HealthLog + Archiv + abgeleitete Ja/Nein. ziel = Protein-Untergrenze. */
 function dayRow(d, met, ziel) {
@@ -354,6 +357,8 @@ function dayRow(d, met, ziel) {
     const ms = mealsSorted(d); if (ms.length) r.essen_spaet = ms[ms.length - 1].zeit >= '20:00';
     if (isSet(d.me_time_min)) r.me_time = +d.me_time_min >= 60;
     if (d.atmung_ok !== undefined && r.atmung_ok !== true) r.atmung_ok = d.atmung_ok;
+    if (isSet(d.stress_n)) r.stress_hoch = +d.stress_n >= 4;
+    if (d.krampf_nacht !== undefined || isSet(d.stress_n) || (d.mahlzeiten || []).length) r.krampf_nacht_pct = d.krampf_nacht === true ? 100 : 0;
   }
   if (r.stress_uebungen !== undefined) r.stress_uebung = r.stress_uebungen > 0;
   if (r.lb_abend === undefined && r.lb_stimmung_a !== undefined) r.lb_abend = true;
@@ -2962,6 +2967,11 @@ function hlTests() {
     t('Essen: Fett-Tag wie im Debrief-Skill (Schinken, Käse ab 60 g – Döner nicht)', photoFett([fr('Kochschinken', 50)]) && photoFett([fr('Käse', 30), fr('Mozzarella', 40)]) && !photoFett([fr('Käse', 30)]) && !photoFett([fr('Döner', 350)]) && !photoFett([fr('Putenbrust', 60)]));
     t('Essen: Ballaststoffe aus dem Namen geschätzt', guessFiber('Skyr-Bowl') === 4 && guessFiber('Brot Pute/Käse') === 3 && guessFiber('2 Scheiben Vollkornbrot') === 6 && guessFiber('Whey-Isolate-Shake') === 0 && guessFiber('Skyr 500 g') === 0 && guessFiber('Döner') === 5 && guessFiber('Proteinriegel') === 3 && guessFiber('📷 Linsen (gekocht) 150 g, Reis (gekocht) 200 g') === 12.8 && guessFiber('Omas Spezial') === null, [guessFiber('Brot Pute/Käse'), guessFiber('2 Scheiben Vollkornbrot'), guessFiber('📷 Linsen (gekocht) 150 g, Reis (gekocht) 200 g')].join());
     t('Essen: Ballaststoffe im Foto (60 g Hafer = 6 g)', Math.round(rowFiber({ food: FOODS.findIndex(f => f[0] === 'Haferflocken'), g: 60 })) === 6);
+    { const j = dayJson({ datum: T0, mahlzeiten: [], sofa_eingenickt: true, krampf_nacht: true });
+      t('Krampf/Sofa: Felder im Export, nicht Pflicht', j.sofa_eingenickt === true && j.krampf_nacht === true && !('krampf_belastung' in j) && !openItems({ datum: T0, mahlzeiten: [] }).some(x => /Krampf|Sofa/.test(x)));
+      const rr = {}; for (let i = 0; i < 20; i++) { const dt = addDays(T0, -i); rr[dt] = dayRow({ datum: dt, mahlzeiten: [], stress_n: i % 2 ? 5 : 2, krampf_nacht: i % 2 === 0 ? true : undefined }, {}, 135); }
+      const hs = HABITS.find(h => h[0] === 'stress_hoch'), ok = OUTCOMES.find(o => o[0] === 'krampf_nacht_pct'), c = compare(rr, hs, ok);
+      t('Krampf: Quote in der Nacht nach Stress-Tagen', c && c.nWith >= 4 && Math.round(c.with) === 100 && Math.round(c.without) === 0 && HABITS.some(h => h[0] === 'sofa_eingenickt'), c && [c.with, c.without].join()); }
     t('Essen: Fett-Tag ist ein Ja/Nein-Punkt und eine Gewohnheit', dayJson({ datum: T0, mahlzeiten: [], fett_tag: true }).fett_tag === true && HABITS.some(h => h[0] === 'fett_tag') && !openItems({ datum: T0, mahlzeiten: [] }).includes('Fett-Tag'));
     db.days = {}; for (let i = 0; i < 7; i++) { const dt = addDays(T0, -i); db.days[dt] = { datum: dt, flohsamen: i < 3, fett_tag: i === 0, mahlzeiten: [{ zeit: '12:00', was: 'X', protein_g: i < 5 ? 150 : 100, ballast_g: 20 }] }; }
     const ew = essenWeek(T0);

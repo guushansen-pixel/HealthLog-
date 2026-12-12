@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9 (code 26) – 2026-12-12
+
+- **Krämpfe und Sofa**: drei freiwillige Ja/Nein-Knöpfe `sofa_eingenickt`, `krampf_nacht` (Krampf in der Nacht vor dem Tag, morgens getippt), `krampf_belastung`. Nie Pflicht, ohne Tap zählt der Tag als „nein“.
+- „Was hilft?“: neue Gewohnheiten „Auf dem Sofa eingenickt“ und „Stress ≥ 4“ (`stress_hoch`), neue Messgröße „Wadenkrampf in der Nacht danach“ (`krampf_nacht_pct`, lag 1, 0/100 je Tag mit HealthLog-Eintrag).
+- Skills debrief und wochencheck kennen die Felder (Wochencheck: kein Magnesium-Rat unter 8 Krampfnächten; Sofa-Nächte nicht als schlechten Schlaf werten). Selbsttest 108/108.
+
 ## 2.8 (code 25) – 2026-12-12
 
 - **Bildschirmzeit**: `android-src/ScreenTime.java` liest aus Androids Nutzungsprotokoll nur Bildschirm an/aus (keine App-Namen). Je Tag: Minuten am Abend (21–3 Uhr), davon nach 23 Uhr, letztes Ausschalten, Tag gesamt. Freigabe „Zugriff auf Nutzungsdaten“ erteilt Daniel selbst (Karte in den Einstellungen). Gespeichert in `healthlog.screen.v1`, Abruf beim Öffnen und Zurückkommen (Android hält die Ereignisse nur einige Tage).
