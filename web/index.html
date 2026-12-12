@@ -1254,7 +1254,7 @@ document.addEventListener('change', e => {
   const el = e.target, k = el.dataset && el.dataset.f; if (!k) return;
   if (k === 'ziel') { const v = +el.value; if (v > 0) { db.settings.ziel = v; store(K.set, db.settings); } return; }
   if (k === 'flohB') { const v = +String(el.value).replace(',', '.'); if (v >= 0 && v < 40) { db.settings.flohB = v; store(K.set, db.settings); } return; }
-  if (k.startsWith('tplb:')) { const t = db.settings.vorlagen[+k.slice(5)], v = String(el.value).trim(); if (t) { if (v === '') delete t.b; else if (+v.replace(',', '.') >= 0) t.b = +v.replace(',', '.'); store(K.set, db.settings); } return; }
+  if (k.startsWith('tplb:')) { const t = db.settings.vorlagen[+k.slice(5)], v = String(el.value).trim(); if (t) { if (v === '') { delete t.b; t.bNo = true; } else if (+v.replace(',', '.') >= 0) t.b = +v.replace(',', '.'); store(K.set, db.settings); } return; }
   const d = db.days[cur] || (db.days[cur] = emptyDay(cur));
   let v = el.value.trim();
   if (el.type === 'number') v = v === '' ? '' : +v.replace(',', '.');
@@ -1465,12 +1465,36 @@ function photoFett(rows) {
 const rowFiber = r => r.food == null ? 0 : (FOOD_FIBER[FOODS[r.food][0]] || 0) * r.g / 100;
 const BALLAST_ZIEL = 30;
 function flohB() { return +db.settings.flohB > 0 ? +db.settings.flohB : 6; }
-/** Ballaststoffe eines Tages: {g, known, meals} – known = Mahlzeiten mit Wert. */
-function fiberDay(d) {
-  const ms = (d && d.mahlzeiten) || [], known = ms.filter(m => typeof m.ballast_g === 'number');
-  const g = known.reduce((s, m) => s + m.ballast_g, 0) + (d && d.flohsamen === true ? flohB() : 0);
-  return { g, known: known.length, meals: ms.length };
+// Schaetzung aus dem Namen (2.7.1), Anhaltswerte wie im Debrief-Skill. Flohsamen zaehlen getrennt
+// (Ja/Nein-Punkt), deshalb die Skyr-Bowl ohne Flohsamen. Unbekanntes bleibt null.
+const FIBER_HINTS = [[/skyr ?bowl|\bbowl\b/, 4], [/hafer ?riegel|sven ?jack/, 7], [/riegel/, 3], [/doener|doner|kebab/, 5], [/isoclear|whey|isolate|shake/, 0]];
+function guessFiber(name) {
+  const n = foldTxt(String(name || '').replace(/^📷\s*/, ''));
+  if (!n) return null;
+  for (const [re, g] of FIBER_HINTS) if (re.test(n)) return g;
+  const br = n.match(/(?:(\d+)\s*scheiben?\s+)?(?:\w+\s+)?(?:vollkorn|koerner|misch)?brot\b|\bbrot\b|stulle|sandwich/);
+  if (br) return 3 * (+(br[1] || 1));
+  let sum = 0;
+  for (const part of String(name).replace(/^📷\s*/, '').split(/[,;+]| und | mit /i).map(x => foldTxt(x)).filter(Boolean)) {
+    const i = foodMatch(part); if (i == null) return null;
+    const gm = part.match(/(\d+)\s*g\b/), grams = gm ? +gm[1] : FOODS[i][2];
+    sum += (FOOD_FIBER[FOODS[i][0]] || 0) * grams / 100;
+  }
+  return Math.round(sum * 10) / 10;
 }
+function mealFiber(m) { return typeof m.ballast_g === 'number' ? m.ballast_g : guessFiber(m.was); }
+/** Ballaststoffe eines Tages: {g, known, meals} – known = Mahlzeiten mit Wert oder Schaetzung. */
+function fiberDay(d) {
+  const ms = (d && d.mahlzeiten) || [], vals = ms.map(mealFiber).filter(v => typeof v === 'number');
+  const g = vals.reduce((s, v) => s + v, 0) + (d && d.flohsamen === true ? flohB() : 0);
+  return { g, known: vals.length, meals: ms.length };
+}
+// Vorlagen ohne Wert einmal vorbelegen (sichtbar und aenderbar in den Einstellungen).
+(function fiberFillTemplates() {
+  let ch = false;
+  (db.settings.vorlagen || []).forEach(t => { if (typeof t.b !== 'number' && !t.bNo) { const g = guessFiber(t.was); if (g != null) { t.b = g; ch = true; } } });
+  if (ch) try { localStorage.setItem(K.set, JSON.stringify(db.settings)); } catch (e) { /* egal */ }
+})();
 /** Woche bis einschliesslich end (7 Tage): Kennzahlen wie im Wochencheck. */
 function essenWeek(end) {
   const ds = Array.from({ length: 7 }, (_, i) => addDays(end, i - 6)), z = db.settings.ziel, od = db.oura.days || {};
@@ -1505,7 +1529,7 @@ function viewEssen() {
     '<div class="item"><div class="grow">Alkohol</div><b>' + w.alk + '/7</b></div>' +
     '<div class="item"><div class="grow">Essfenster Ø<div class="muted small">erste bis letzte Mahlzeit</div></div><b>' + hhmm(w.fenster) + ' h</b></div>' +
     '<div class="item"><div class="grow">Letzte Mahlzeit bis Bett Ø<div class="muted small">Bettzeit von Oura</div></div><b>' + hhmm(w.abstand) + ' h</b></div>' +
-    '<div class="muted small" style="margin-top:6px">Dieselben Kennzahlen wie im Wochencheck. Ballaststoffe zählen nur an Tagen, an denen jede Mahlzeit einen Wert hat (Foto oder Vorlage mit Ballaststoffen).</div></div>';
+    '<div class="muted small" style="margin-top:6px">Dieselben Kennzahlen wie im Wochencheck. Ballaststoffe schätzt HealthLog aus Foto, Vorlage oder Namen der Mahlzeit; ein Tag zählt nur, wenn jede Mahlzeit geschätzt werden konnte.</div></div>';
   // Essen und Naechte
   archiveInbox();
   const rows = rowsAll(db.days, db.metrics, z), hs = HABITS.filter(x => E_HABITS.indexOf(x[0]) >= 0);
@@ -2263,7 +2287,7 @@ VIEWS.settings = () => {
   view.innerHTML = '<div class="card"><h2>Protein</h2><label class="f" style="margin-top:0">Untergrenze (g pro Tag)</label><input type="number" class="short" inputmode="numeric" data-f="ziel" value="' + s.ziel + '">' +
     '<label class="f">Vorlagen (ein Tap trägt die Mahlzeit mit der aktuellen Uhrzeit ein)</label>' +
     s.vorlagen.map((t, i) => '<div class="item"><div class="grow">' + esc(t.was) + '</div><b>' + t.g + ' g</b><input type="number" inputmode="decimal" data-f="tplb:' + i + '" placeholder="Ball." title="Ballaststoffe in g" style="width:64px;margin-left:6px" value="' + (typeof t.b === 'number' ? t.b : '') + '"><button class="ghost small" data-a="deltpl" data-v="' + i + '">✕</button></div>').join('') +
-    '<div class="muted small" style="margin-top:4px">Feld „Ball.“: Ballaststoffe der Vorlage in g (optional, für die Ballaststoff-Schätzung).</div>' +
+    '<div class="muted small" style="margin-top:4px">Feld „Ball.“: Ballaststoffe der Vorlage in g – von HealthLog grob vorgeschätzt (Skyr-Bowl ohne Flohsamen, die zählen extra), gern korrigieren.</div>' +
     '<div class="row" style="margin-top:8px"><input type="text" id="t-was" placeholder="Name" class="grow"><input type="number" id="t-g" placeholder="g" class="short" inputmode="decimal"><button data-a="addtpl">+</button></div></div>' +
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
@@ -2812,7 +2836,7 @@ function hlTests() {
     t('KA: Auftrag an Nano ohne Rat, nur die Zahlen', /keine medizinischen Ratschläge/.test(kaNotePrompt('2026-12-01')) && /erfinde nichts/.test(kaNotePrompt('2026-12-01')));
     db.metrics = svM; db.oura.days = svO; db.kalter = svK; if (svS) db.settings.kaSex = svS; else delete db.settings.kaSex; }
   // Juenger werden, Essen, Woche (2.7)
-  { const svM = db.metrics, svO = db.oura.days, svK = db.kalter, svD = db.days, svS = JSON.stringify(db.settings), T0 = today();
+  { const svM = db.metrics, svO = db.oura.days, svK = db.kalter, svD = db.days, svS = JSON.stringify(db.settings), T0 = today(), kaRaw = localStorage.getItem(KA_K);
     db.metrics = {}; db.oura.days = {}; db.days = {}; db.kalter = { einbein: [], notes: {}, stamp: null, progs: [] }; db.settings.kaSex = 'm'; delete db.settings.flohB;
     const g = metricsFromText('GYMCOACH 2026-11-29 | Norwegian 4x4 | 38 min | Cardio\n\nGYMCOACH-JSON-START\n{"date":"2026-11-29","type":"cardio","name":"Norwegian 4x4","durationMin":38}\nGYMCOACH-JSON-ENDE', '2026-11-29');
     t('JW: 4x4 aus dem Gym-Coach erkannt', g['2026-11-29'].cardio_4x4 === true && g['2026-11-29'].cardio_min === 38, JSON.stringify(g));
@@ -2835,6 +2859,7 @@ function hlTests() {
     t('Essen: Ballaststoffe mit Flohsamen nur bei vollständigen Mahlzeiten', dayJson(d1).ballaststoffe_g === 18 && (delete d1.mahlzeiten[1].ballast_g, dayJson(d1).ballaststoffe_g === undefined) && fiberDay(d1).g === 11);
     const fr = (n, g) => ({ food: FOODS.findIndex(f => f[0] === n), g, name: n });
     t('Essen: Fett-Tag wie im Debrief-Skill (Schinken, Käse ab 60 g – Döner nicht)', photoFett([fr('Kochschinken', 50)]) && photoFett([fr('Käse', 30), fr('Mozzarella', 40)]) && !photoFett([fr('Käse', 30)]) && !photoFett([fr('Döner', 350)]) && !photoFett([fr('Putenbrust', 60)]));
+    t('Essen: Ballaststoffe aus dem Namen geschätzt', guessFiber('Skyr-Bowl') === 4 && guessFiber('Brot Pute/Käse') === 3 && guessFiber('2 Scheiben Vollkornbrot') === 6 && guessFiber('Whey-Isolate-Shake') === 0 && guessFiber('Skyr 500 g') === 0 && guessFiber('Döner') === 5 && guessFiber('Proteinriegel') === 3 && guessFiber('📷 Linsen (gekocht) 150 g, Reis (gekocht) 200 g') === 12.8 && guessFiber('Omas Spezial') === null, [guessFiber('Brot Pute/Käse'), guessFiber('2 Scheiben Vollkornbrot'), guessFiber('📷 Linsen (gekocht) 150 g, Reis (gekocht) 200 g')].join());
     t('Essen: Ballaststoffe im Foto (60 g Hafer = 6 g)', Math.round(rowFiber({ food: FOODS.findIndex(f => f[0] === 'Haferflocken'), g: 60 })) === 6);
     t('Essen: Fett-Tag ist ein Ja/Nein-Punkt und eine Gewohnheit', dayJson({ datum: T0, mahlzeiten: [], fett_tag: true }).fett_tag === true && HABITS.some(h => h[0] === 'fett_tag') && !openItems({ datum: T0, mahlzeiten: [] }).includes('Fett-Tag'));
     db.days = {}; for (let i = 0; i < 7; i++) { const dt = addDays(T0, -i); db.days[dt] = { datum: dt, flohsamen: i < 3, fett_tag: i === 0, mahlzeiten: [{ zeit: '12:00', was: 'X', protein_g: i < 5 ? 150 : 100, ballast_g: 20 }] }; }
@@ -2848,7 +2873,7 @@ function hlTests() {
     t('Woche: KENNZAHLEN-Zeile im Format des Skills', line.startsWith('KW50 | Einträge 7/7 | Kraft 2/2 | 4x4 nein | Schlaf Ø 5,9 h') && line.split(' | ').length === 27 && line.endsWith('| logMAR –'), line);
     t('Woche: Stellschrauben nach Regeln (4x4 zwei Wochen, Bettzeit, Flohsamen)', lv.length === 3 && lv[0].k === '4x4' && lv[1].k === 'bett' && lv[2].k === 'floh', JSON.stringify(lv));
     t('Woche: Text für den Wochencheck', /^WOCHENBILANZ KW 50/.test(wkText(mo)) && wkText(mo).includes('Vorwoche: KW49'));
-    db.metrics = svM; db.oura.days = svO; db.kalter = svK; db.days = svD; db.settings = Object.assign(db.settings, JSON.parse(svS)); if (!JSON.parse(svS).flohB) delete db.settings.flohB; if (!JSON.parse(svS).kaSex) delete db.settings.kaSex; }
+    db.metrics = svM; db.oura.days = svO; db.kalter = svK; db.days = svD; db.settings = Object.assign(db.settings, JSON.parse(svS)); if (!JSON.parse(svS).flohB) delete db.settings.flohB; if (!JSON.parse(svS).kaSex) delete db.settings.kaSex; if (kaRaw == null) localStorage.removeItem(KA_K); else localStorage.setItem(KA_K, kaRaw); }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };

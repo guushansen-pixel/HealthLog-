@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.1 (code 24) – 2026-12-12
+
+- **Ballaststoffe schätzt HealthLog selbst**: Vorlagen bekommen einmalig einen Wert (Skyr-Bowl 4 g ohne Flohsamen, Brot Pute/Käse 3 g, Proteinriegel 3 g, Shakes/Skyr/Quark/Eier 0 g – Anhaltswerte wie im Debrief-Skill), Mahlzeiten ohne Wert werden aus dem Namen geschätzt (Hinweise plus Lebensmittel-Tabelle, Mengen in g werden gelesen). Unbekanntes bleibt offen. Ein geleertes Vorlagenfeld bleibt leer.
+- Selbsttest schreibt kein Test-Programm mehr in den Speicher. 103/103.
+
 ## 2.7 (code 23) – 2026-12-12
 
 - **Jünger werden** (Körper-Alter und Startseite): Programme für die Bereiche, die auf Training ansprechen – Gleichgewicht (10 Wochen, 5 Übungstage pro Woche, Stufen von Augen offen bis Kissen mit Kopfdrehen), Fitness (10 Wochen, 2× Norwegian 4x4, erkennt das 4x4 aus dem Gym-Coach) und Gefäße & Herz (12 Wochen, 4 Tage mit ≥ 30 min Ausdauer, Cardio und Padel zählen von selbst). Wochensoll mit Balken, „Heute gemacht“, Einbeinstand-Nachmessen alle 14 Tage (Hinweis auf der Startseite), vorher/nachher als Bereichsalter, Text JUENGER-WERDEN für Claude. Augen und Ohren bewusst ohne Programm.
