@@ -19,8 +19,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$VersionName = '2.14',
-    [int]$VersionCode = 33,
+    [string]$VersionName = '2.15',
+    [int]$VersionCode = 34,
     [switch]$Release,
     [switch]$Install
 )
@@ -68,6 +68,15 @@ $manifest = Replace-Once $manifest '<application' @'
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Oura-Abruf morgens im Hintergrund (seit 2.12): nach Neustart neu planen (OuraBg.java) -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Abend-Erinnerung (seit 2.15, Reminder.java): Android 13+ fragt einmal nach -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Health Connect nur lesen (seit 2.15, HealthData.java, Android 14+) -->
+    <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <uses-permission android:name="android.permission.health.READ_WEIGHT" />
+    <uses-permission android:name="android.permission.health.READ_BODY_FAT" />
+    <uses-permission android:name="android.permission.health.READ_EXERCISE" />
+    <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_BLOOD_PRESSURE" />
     <queries>
         <package android:name="com.daniel.koerperlabor" />
         <package android:name="com.daniel.breathewell" />
@@ -123,6 +132,26 @@ $manifest = Replace-Once $manifest '</activity>' @'
             </intent-filter>
         </receiver>
 
+        <!-- Abend-Erinnerung (seit 2.15, Reminder.java) -->
+        <receiver android:name=".Reminder" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Health Connect verlangt eine Seite "warum diese Daten" (seit 2.15): zeigt HealthLog selbst -->
+        <activity-alias
+            android:name=".HealthPermissionsRationale"
+            android:exported="true"
+            android:targetActivity=".MainActivity"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- Briefkasten fuer den Tagesbericht: nur Apps mit derselben Signatur (HealthOsInbox.java) -->
         <provider
             android:name=".HealthOsInbox"
@@ -133,7 +162,7 @@ if ($manifest.IndexOf('xmlns:tools=') -lt 0) {
     $manifest = Replace-Once $manifest 'xmlns:android="http://schemas.android.com/apk/res/android"' 'xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"' 'manifest-Namespace tools'
 }
 Write-TextNoBom -Path $manifestPath -Content $manifest
-foreach ($f in 'HealthOsInbox', 'BackupHub', 'OuraClient', 'OuraBg', 'HlAi', 'MealPhoto', 'ScreenTime') {
+foreach ($f in 'HealthOsInbox', 'BackupHub', 'OuraClient', 'OuraBg', 'HlAi', 'MealPhoto', 'ScreenTime', 'Reminder', 'HealthData') {
     $src = [System.IO.File]::ReadAllText((Join-Path $ProjectRoot "android-src\$f.java"))
     $src = Replace-Once $src 'package __PACKAGE__;' "package $PackageId;" "package-Platzhalter in $f"
     Write-TextNoBom -Path (Join-Path $javaDir "$f.java") -Content $src
@@ -180,6 +209,12 @@ $java = Replace-Once $java '    /** Haelt lokale Seiten im WebView' @'
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (fileBridge != null) fileBridge.onResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (fileBridge != null) fileBridge.onPerm(requestCode);
     }
 
     /** Haelt lokale Seiten im WebView

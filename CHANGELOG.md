@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.15 (code 34) – 2026-12-13
+
+Ideen aus vergleichbaren Apps (Bearable, Daylio, Visible, Guava, Exist). Alles nur Zahlen, keine Empfehlung.
+- **Alles auf einen Blick** („Was hilft?“, `corrGrid`/`corrGridCard`): alle Gewohnheiten gegen alle Messgrößen als farbiges Raster, gleiche Rechnung wie `compare` (Effektstärke, Versatz, mind. 4 Tage je Seite). Grün/rot = bessere/schlechtere Richtung, Tippen wählt die Messgröße für die Liste darunter.
+- **Jahr** (`VIEWS.jahr`, `jahrFields`/`jahrCells`/`jahrStats`): ein Feld als Kachel je Tag über 53 Wochen, Färbung nach Fünfteln der eigenen Werte bzw. ja/nein, dazu Monatsmittel. Felder: Messgrößen aus OUTCOMES, Protein, Gewicht, Schritte, Wasser, Ballaststoffe, Handy abends, Me-Time, Schlafscore, Temperatur und alle Gewohnheiten.
+- **Abweichung von der eigenen Basis** (Oura-Karte, `baseDev`/`baseDevHtml`): HRV (log), Ruhepuls, Temperatur, Atemfrequenz der Nacht gegen die 30 Nächte davor (mind. 14). Ab 1,5 sd in die auffällige Richtung wird der Wert genannt; zwei oder mehr zugleich werden hervorgehoben. Der OURA-Block im Tagesbericht bleibt unverändert.
+- **Laborwerte** (`VIEWS.labor`, `LAB_KEYS`, `labAdd`/`labSeries`/`labText`, Speicher `healthlog.labor.v1`): Befund mit Datum eintragen (14 feste Werte + eigene), Verlauf mit Mini-Kurve, „Verlauf kopieren“ im Format LABORWERTE + LABORWERTE-JSON (Skills kennen es noch nicht; Claude liest es frei). Erststart belegt ApoB 112 und LDL 144 vom 11.09.2026 vor. Im Backup als `labor`.
+- **CSV-Export** (Einstellungen → Nur HealthLog, `csvText`): alle Tage, alle Felder aus `rowsAll` plus Textfelder, Semikolon, Dezimalkomma, ja/nein als 1/0, mit BOM für Excel. Native `saveFileAs(name, text, mime)`, damit die Datei .csv bleibt.
+- **Abend-Erinnerung** (Einstellungen, `remindPayload`/`remindPush`/`remindCard`, native `Reminder.java`): zur gewählten Uhrzeit (Standard 21:00, ungenauer Alarm wie OuraBg) eine Benachrichtigung „N Punkte offen: …“ aus `openItems`; alles erfasst = keine. Die Web-App legt den Stand bei jeder Änderung ab (`remindState`), Neustart/Update planen neu. Android 13+ fragt einmal nach der Erlaubnis (`POST_NOTIFICATIONS`).
+- **Health Connect lesen** (`HealthData.java` über die Android-eigene Schnittstelle ab Android 14, keine Zusatzbibliothek; Web `hcSync`/`hcMerge`/`hcFill`/`hcHomeCard`/`hcSettingsCard`, Speicher `healthlog.hc.v1`, im Backup als `hc`): Schritte (Tagessumme), Gewicht, Körperfett, Training, Ruhepuls, Blutdruck der letzten 14 Tage, höchstens stündlich. Gewicht landet in Tagen ohne Gewicht (nie überschreiben, Merker `gewicht_hc`, nicht im Export). In `rowsAll` als `hc_schritte`, `hc_ruhepuls`, `fett_pct`, `rr_sys`/`rr_dia`, `hc_training_min`. Manifest: Leserechte + activity-alias für VIEW_PERMISSION_USAGE/HEALTH_PERMISSIONS; MainActivity reicht `onRequestPermissionsResult` weiter (`hlPermDone`).
+- Titel der Diagnose-Seite stimmt jetzt. Selbsttest 132/132.
+
 ## 2.14 (code 33) – 2026-12-13
 
 - **Morgenblatt hängt nicht mehr**: `query …/oura` antwortet sofort aus dem Speicher (`at` zeigt das Alter) und frischt im Hintergrund auf, wenn der Stand älter als 10 Minuten ist (`OuraClient.morning`/`morningFetch`). Nur der allererste Aufruf ohne Speicher wartet. `OuraBg` frischt die Tagesform morgens mit auf; bei einem Fehler bleibt der alte Stand.
