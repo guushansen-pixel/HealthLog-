@@ -49,6 +49,7 @@ public class OuraBg extends BroadcastReceiver {
         File tmp = new File(c.getFilesDir(), "oura_bg.json.tmp");
         try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(out.getBytes(StandardCharsets.UTF_8)); }
         if (!tmp.renameTo(new File(c.getFilesDir(), "oura_bg.json"))) Log.w(TAG, "rename"); else Log.i(TAG, "abgelegt, " + out.length() + " Zeichen");
+        OuraClient.morningFetch(c);   // seit 2.14: Tagesform fuer Morgenblatt gleich mit auffrischen
     }
 
     /** Naechsten Weckzeitpunkt setzen (ersetzt einen vorhandenen). */
