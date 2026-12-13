@@ -59,6 +59,7 @@ HealthLog-App"): nicht ändern, ohne den Skill nachzuziehen.
 
 - `healthlog.days.v1`: Objekt Datum → Tag (Felder wie oben, dazu `datum`)
 - `healthlog.labor.v1` (seit 2.15): `werte` [{datum, k, v, name?, unit?}], k aus `LAB_KEYS` oder `x:<name>` für eigene Werte
+- `healthlog.hc.v1` (seit 2.15): `days` Datum → {schritte, gewicht, fett_pct, ruhepuls, rr_sys, rr_dia, training [{typ, titel, start, ende, min, app}]}, `at`, `gaps`
 - `healthlog.settings.v1`: `ziel` (Protein-Untergrenze), `vorlagen`
   [{was, g}], `lastExport`, `schema`
 

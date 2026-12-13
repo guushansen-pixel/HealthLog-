@@ -383,13 +383,17 @@ function dayRow(d, met, ziel) {
   if (r.lb_abend === undefined && r.lb_stimmung_a !== undefined) r.lb_abend = true;
   return r;
 }
-function rowsAll(days, metrics, ziel, oura, screen) {
-  const od = oura || (db.oura ? db.oura.days : {}), sc = screen || db.screen || {};
+function rowsAll(days, metrics, ziel, oura, screen, hcDays) {
+  const od = oura || (db.oura ? db.oura.days : {}), sc = screen || db.screen || {}, hd = hcDays || (db.hc ? db.hc.days : {});
   const dates = new Set(Object.keys(days || {}).concat(Object.keys(metrics || {}), Object.keys(od), Object.keys(sc))), rows = {};
   dates.forEach(dt => { rows[dt] = Object.assign({}, od[dt] || {}, dayRow(days[dt], metrics[dt], ziel)); });
   // Bildschirm am Abend von dt (21-3 Uhr) gehoert zur Nacht nach dt, wie bett_spaet
   for (const dt in sc) { const x = sc[dt], r = rows[dt]; if (!x || !x.komplett || x.abend_min == null) continue;
     r.handy_abend_min = x.abend_min; r.handy_spaet_min = x.spaet_min || 0; r.handy_abend = x.abend_min >= SC_ABEND; r.handy_spaet = (x.spaet_min || 0) >= SC_SPAET; }
+  // Health Connect (seit 2.15): eigene Namen, damit Oura-Werte nicht ueberschrieben werden
+  for (const dt in hd) { const x = hd[dt], r = rows[dt] || (rows[dt] = dayRow(days[dt], metrics[dt], ziel)); if (!x) continue;
+    if (x.schritte != null) r.hc_schritte = x.schritte; if (x.ruhepuls != null) r.hc_ruhepuls = x.ruhepuls; if (x.fett_pct != null) r.fett_pct = x.fett_pct;
+    if (x.rr_sys != null) { r.rr_sys = x.rr_sys; r.rr_dia = x.rr_dia; } if ((x.training || []).length) r.hc_training_min = x.training.reduce((a, t) => a + (t.min || 0), 0); }
   // Bettzeit gehoert zur Nacht nach dem Tag: steht im Oura-Eintrag des Folgetags
   for (const dt in rows) { const nx = od[addDays(dt, 1)]; if (nx && nx.bett_start) rows[dt].bett_spaet = nx.bett_start >= '23:30' || nx.bett_start < '12:00'; }
   return rows;
@@ -962,7 +966,7 @@ function statusJson() {
   return JSON.stringify(st);
 }
 let pubT = 0;
-function publishSoon() { publishHistorySoon(); if (!NATIVE || !NATIVE.publishStatus) return; clearTimeout(pubT); pubT = setTimeout(() => { try { NATIVE.publishStatus(statusJson()); } catch (e) { /* ohne Freigabe weiter */ } }, 300); }
+function publishSoon() { publishHistorySoon(); if (typeof remindPush === 'function') remindPush(); if (!NATIVE || !NATIVE.publishStatus) return; clearTimeout(pubT); pubT = setTimeout(() => { try { NATIVE.publishStatus(statusJson()); } catch (e) { /* ohne Freigabe weiter */ } }, 300); }
 // ---- Gedaechtnis fuer Fundus (seit v1.7) ----
 // Fundus legt pro Tag eine Tageskarte an und liest dafuer den ganzen Verlauf:
 // HealthLog-Tag und Oura als Text, die flache Zeile aus rowsAll (Zahlen und
@@ -2229,7 +2233,7 @@ function viewWoche() {
 };
 
 // ---------------------------------------------------------------- Backup
-function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps, routines: db.routines, oura: db.oura.days, forecasts: db.fc, kalter: db.kalter, screen: db.screen, apps: db.apps, sim: db.sim, labor: db.lab }); }
+function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps, routines: db.routines, oura: db.oura.days, forecasts: db.fc, kalter: db.kalter, screen: db.screen, apps: db.apps, sim: db.sim, labor: db.lab, hc: db.hc.days }); }
 function importText(text) {
   let d; try { d = JSON.parse(text); } catch (e) { return 'Kein gültiger Export (kein JSON).'; }
   if (!d || d.app !== 'healthlog' || !d.days || typeof d.days !== 'object' || Array.isArray(d.days)) return 'Das ist kein HealthLog-Export.';
@@ -2246,6 +2250,7 @@ function importText(text) {
   if (isObj(d.apps) && isObj(d.apps.last)) { db.apps = Object.assign({ since: 0, last: {}, usage: {}, at: 0 }, d.apps); apSave(); }
   if (isObj(d.sim)) { db.sim = Object.assign({ A: {}, B: {} }, d.sim); saveSim(); }
   if (isObj(d.labor) && Array.isArray(d.labor.werte)) { db.lab = { werte: d.labor.werte }; saveLab(); }   // seit 2.15
+  if (isObj(d.hc)) { db.hc.days = d.hc; hcSave(); }
   return null;
 }
 function exportDialog() {
@@ -2318,7 +2323,7 @@ function corrGridCard(rows, avail) {
 }
 
 // Jahr: Felder zur Auswahl [key, Name, Richtung +1/-1/0, Einheit]; Gewohnheiten (ja/nein) kommen aus HABITS.
-const JAHR_NUM = [['protein_g', 'Protein', 1, ' g'], ['gewicht', 'Gewicht', 0, ' kg'], ['schritte', 'Schritte (Oura)', 1, ''], ['wasser_l', 'Wasser', 1, ' l'],
+const JAHR_NUM = [['protein_g', 'Protein', 1, ' g'], ['gewicht', 'Gewicht', 0, ' kg'], ['schritte', 'Schritte (Oura)', 1, ''], ['hc_schritte', 'Schritte (Health Connect)', 1, ''], ['fett_pct', 'Körperfett', -1, ' %'], ['rr_sys', 'Blutdruck systolisch', -1, ''], ['wasser_l', 'Wasser', 1, ' l'],
   ['ballaststoffe_g', 'Ballaststoffe', 1, ' g'], ['handy_abend_min', 'Handy abends', -1, ' min'], ['me_time_min', 'Me-Time', 1, ' min'], ['schlafscore', 'Schlafscore (Oura)', 1, ''],
   ['temp_abw', 'Temperatur-Abweichung (Oura)', 0, ' °C']];
 function jahrFields() {
@@ -2519,6 +2524,115 @@ Object.assign(ACT, {
   csv() { csvDialog(); },
 });
 
+// ---------------------------------------------------------------- Abend-Erinnerung und Health Connect (seit 2.15)
+// Erinnerung: die App legt bei jeder Aenderung den heutigen Stand nativ ab (Reminder.java),
+// der Alarm zeigt zur eingestellten Uhrzeit die offenen Punkte. Health Connect: nur lesen
+// (Schritte, Gewicht, Koerperfett, Training, Ruhepuls, Blutdruck), Speicher healthlog.hc.v1.
+function remindCfg() { return Object.assign({ on: false, hm: '21:00' }, db.settings.remind || {}); }
+/** Stand fuer die Benachrichtigung (rein): {date, n, text}. */
+function remindPayload(d, date) {
+  const open = openItems(d || emptyDay(date));
+  return { date, n: open.length, text: open.length ? open.slice(0, 6).join(', ') + (open.length > 6 ? ' und ' + (open.length - 6) + ' weitere' : '') : 'Alles erfasst.' };
+}
+function remindPush() { if (!NATIVE || !NATIVE.remindState) return; try { NATIVE.remindState(JSON.stringify(remindPayload(db.days[today()], today()))); } catch (e) { /* weiter */ } }
+function remindStatus() { if (!NATIVE || !NATIVE.remindStatus) return null; try { return JSON.parse(NATIVE.remindStatus()); } catch (e) { return null; } }
+function remindApply() { const c = remindCfg(); if (NATIVE && NATIVE.remindConfig) try { NATIVE.remindConfig(!!c.on, c.hm); } catch (e) { /* weiter */ } remindPush(); }
+let remindMsg = '';
+function remindCard() {
+  const st = remindStatus();
+  if (!st) return '';
+  const c = remindCfg();
+  let h = '<div class="card"><h2>Abend-Erinnerung</h2><div class="small">Zur gewählten Uhrzeit eine Benachrichtigung mit den Punkten, die heute noch offen sind. Ist alles erfasst, kommt keine.</div>' +
+    '<div class="row" style="margin-top:8px"><div class="chips grow" style="margin:0">' + chip('Aus', c.on ? '' : 'on', 'remindoff', '') + chip('An', c.on ? 'on' : '', 'remindon', '') + '</div>' +
+    '<input type="time" id="r-hm" class="short" value="' + esc(c.hm) + '"></div>';
+  if (c.on && !st.allowed) h += '<div class="small bad" style="margin-top:6px">Benachrichtigungen für HealthLog sind aus.</div><button class="block primary" data-a="remindallow" style="margin-top:6px">Benachrichtigungen erlauben</button>';
+  else if (c.on) h += '<div class="muted small" style="margin-top:6px">Nächste: ' + (st.next ? fmtWhen(st.next) : '–') + ' (Android kann ein paar Minuten verschieben)' + (st.lastShown ? ' · zuletzt ' + fmtWhen(st.lastShown) : '') + '</div>';
+  if (c.on && st.allowed) h += '<button class="block ghost" data-a="remindtest" style="margin-top:8px">Jetzt testen</button>';
+  if (remindMsg) h += '<div class="small muted" style="margin-top:4px">' + esc(remindMsg) + '</div>';
+  return h + '</div>';
+}
+
+const HC_K = 'healthlog.hc.v1';
+db.hc = Object.assign({ days: {}, at: 0, gaps: [], err: '' }, load(HC_K, {}));
+function hcSave() { store(HC_K, db.hc); }
+let hcBusy = false;
+function hcStatus() { if (window.HL_FAKE_HC) return { available: true, granted: ['READ_STEPS', 'READ_WEIGHT', 'READ_EXERCISE'] }; if (!NATIVE || !NATIVE.hcStatus) return null; try { return JSON.parse(NATIVE.hcStatus()); } catch (e) { return null; } }
+/** Gelesene Tage uebernehmen (je Tag ersetzen, Health Connect liefert den Tag immer ganz). Liefert die Zahl der Tage. */
+function hcMerge(st, j) {
+  if (!j || !j.days) return 0;
+  for (const d in j.days) st[d] = j.days[d];
+  return Object.keys(j.days).length;
+}
+/** Gewicht aus Health Connect in Tage ohne Gewicht eintragen (rein bis auf days). Nie ueberschreiben, nur die letzten 14 Tage. */
+function hcFill(days, hd, now) {
+  const from = addDays(now, -13), filled = [];
+  for (const dt in hd) {
+    const x = hd[dt]; if (dt < from || dt > now || !x || typeof x.gewicht !== 'number') continue;
+    const d = days[dt] || emptyDay(dt);
+    if (isSet(d.gewicht)) continue;
+    d.gewicht = x.gewicht; d.gewicht_hc = true; days[dt] = d; filled.push(dt);
+  }
+  return filled;
+}
+function hcSync(force) {
+  const st = hcStatus();
+  if (hcBusy || !st || !st.available || !(st.granted || []).length) return false;
+  if (!force && Date.now() - (db.hc.at || 0) < 3600e3) return false;
+  if (window.HL_FAKE_HC) { hcBusy = true; setTimeout(() => window.hlHcDone(), 30); return true; }
+  hcBusy = !!NATIVE.hcRead(14);
+  return hcBusy;
+}
+window.hlHcDone = () => {
+  hcBusy = false;
+  let j = null; try { j = window.HL_FAKE_HC ? JSON.parse(JSON.stringify(window.HL_FAKE_HC)) : JSON.parse(NATIVE.hcTake()); } catch (e) { j = null; }
+  if (!j) { db.hc.err = 'Keine Antwort'; hcSave(); return; }
+  db.hc.err = j.error || ''; db.hc.gaps = j.gaps || [];
+  if (!j.error) { hcMerge(db.hc.days, j); db.hc.at = j.at || Date.now(); if (hcFill(db.days, db.hc.days, today()).length) store(K.days, db.days); }
+  hcSave(); rerender();
+};
+window.hlPermDone = kind => { if (kind === 'hc') hcSync(true); rerender(); };
+function hcTrainLine(t) { return esc(t.titel || t.typ) + ' ' + esc(t.start) + '–' + esc(t.ende) + ' (' + t.min + ' min)'; }
+function hcHomeCard() {
+  const x = db.hc.days[cur]; if (!x) return '';
+  const parts = [];
+  if (x.schritte != null) parts.push(Number(x.schritte).toLocaleString('de-DE') + ' Schritte');
+  if (x.gewicht != null) parts.push(String(x.gewicht).replace('.', ',') + ' kg' + (x.fett_pct != null ? ' · ' + String(x.fett_pct).replace('.', ',') + ' % Fett' : ''));
+  if (x.ruhepuls != null) parts.push('Ruhepuls ' + x.ruhepuls);
+  if (x.rr_sys != null) parts.push('Blutdruck ' + x.rr_sys + '/' + x.rr_dia);
+  const tr = (x.training || []).map(hcTrainLine);
+  if (!parts.length && !tr.length) return '';
+  const d = db.days[cur];
+  return '<div class="card"><h2>Health Connect</h2><div class="small">' + parts.join(' · ') + '</div>' + (tr.length ? '<div class="small" style="margin-top:4px">Training: ' + tr.join('; ') + '</div>' : '') +
+    (d && d.gewicht_hc && d.gewicht === x.gewicht ? '<div class="muted small" style="margin-top:4px">Gewicht oben kommt aus Health Connect.</div>' : '') +
+    (tr.length && d && !d.training_typ ? '<div class="muted small" style="margin-top:4px">Training oben noch nicht gewählt.</div>' : '') + '</div>';
+}
+function hcSettingsCard() {
+  const st = hcStatus();
+  if (!st) return '';
+  let h = '<div class="card"><h2>Health Connect</h2>';
+  if (!st.available) return h + '<div class="muted small">Auf diesem Gerät nicht verfügbar (ab Android 14).</div></div>';
+  const g = st.granted || [], NAMES = { READ_STEPS: 'Schritte', READ_WEIGHT: 'Gewicht', READ_BODY_FAT: 'Körperfett', READ_EXERCISE: 'Training', READ_RESTING_HEART_RATE: 'Ruhepuls', READ_BLOOD_PRESSURE: 'Blutdruck' };
+  h += '<div class="small">Liest, was Waage, Uhr oder andere Apps in Health Connect ablegen: Schritte, Gewicht, Körperfett, Training, Ruhepuls, Blutdruck. Nur lesen, nichts verlässt das Handy. Gewicht wird in Tage ohne Gewicht eingetragen, nie überschrieben.</div>';
+  if (g.length) h += '<div class="small" style="margin-top:6px"><span class="good">✓</span> Freigegeben: ' + g.map(p => NAMES[p] || p).join(', ') + '</div>' +
+    '<div class="muted small">' + Object.keys(db.hc.days).length + ' Tage gespeichert' + (db.hc.at ? ' · zuletzt ' + fmtWhen(db.hc.at) : '') + (db.hc.err ? ' · <span class="bad">' + esc(db.hc.err) + '</span>' : '') +
+    ((db.hc.gaps || []).length ? ' · fehlt: ' + esc(db.hc.gaps.join(', ')) : '') + '</div>' +
+    '<div class="row" style="margin-top:8px"><button class="grow primary" data-a="hcread">' + (hcBusy ? 'Lese …' : 'Jetzt lesen') + '</button><button class="ghost" data-a="hcallow">Mehr freigeben</button><button class="ghost" data-a="hcopen">Verwalten</button></div>';
+  else h += '<button class="block primary" data-a="hcallow" style="margin-top:8px">Freigeben</button>';
+  return h + '</div>';
+}
+Object.assign(ACT, {
+  remindon() { db.settings.remind = Object.assign(remindCfg(), { on: true }); store(K.set, db.settings); remindApply(); const st = remindStatus(); if (st && !st.allowed && NATIVE.remindAllow) NATIVE.remindAllow(); render('settings'); },
+  remindoff() { db.settings.remind = Object.assign(remindCfg(), { on: false }); store(K.set, db.settings); remindApply(); render('settings'); },
+  remindallow() { if (NATIVE && NATIVE.remindAllow) NATIVE.remindAllow(); },
+  remindtest() { remindPush(); remindMsg = NATIVE && NATIVE.remindTest && NATIVE.remindTest() ? 'Benachrichtigung geschickt.' : 'Ging nicht – sind Benachrichtigungen erlaubt?'; render('settings'); },
+  hcallow() { if (NATIVE && NATIVE.hcAllow) NATIVE.hcAllow(); },
+  hcopen() { if (NATIVE && NATIVE.hcSettings) NATIVE.hcSettings(); },
+  hcread() { db.hc.err = ''; hcSync(true); render('settings'); },
+});
+document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'r-hm' && /^\d\d:\d\d$/.test(e.target.value)) { db.settings.remind = Object.assign(remindCfg(), { hm: e.target.value }); store(K.set, db.settings); remindApply(); render('settings'); }
+});
+
 // ---------------------------------------------------------------- Ansichten
 const view = $('view'), VIEWS = {};
 VIEWS.essen = viewEssen; VIEWS.woche = viewWoche; VIEWS.jahr = viewJahr; VIEWS.labor = viewLabor;
@@ -2535,6 +2649,7 @@ VIEWS.home = () => {
   if (cur === today()) h += jzHomeCard() + rtHomeCard();
   h += ouraHomeCard();
   h += scHomeCard();
+  h += hcHomeCard();
   h += fcHomeCard();
 
   h += '<div class="card"><h2>Protein</h2><div class="row"><div class="big grow">' + Math.round(sum) + ' g</div><div class="muted small">Untergrenze ' + s.ziel + ' g' +
@@ -2721,7 +2836,7 @@ VIEWS.settings = () => {
     '<div class="row" style="margin-top:8px"><input type="text" id="t-was" placeholder="Name" class="grow"><input type="number" id="t-g" placeholder="g" class="short" inputmode="decimal"><button data-a="addtpl">+</button></div></div>' +
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div><button class="block ghost" data-a="csv" style="margin-top:8px">Alle Tage als Tabelle (CSV)</button></div>' +
-    ouraSettingsCard() + scSettingsCard() +
+    remindCard() + ouraSettingsCard() + hcSettingsCard() + scSettingsCard() +
     '<div class="card"><h2>Diagnose</h2><button class="block" data-a="go" data-v="diag">Läuft alles?</button><div class="muted small" style="margin-top:6px">Oura, Hintergrundabruf, Freigaben, Lieferungen der anderen Apps und Sicherung auf einen Blick, auch als Text für Claude.</div></div>' +
     '<div class="muted small">HealthLog v2.15 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
@@ -3264,6 +3379,7 @@ document.addEventListener('visibilitychange', () => {
   bkAuto(false);
   if (ouraBgTake()) rerender();
   ouraSync(false);
+  hcSync(false);
   if (scSync()) rerender();
 });
 
@@ -3614,6 +3730,16 @@ function hlTests() {
     const cv = csvText({ '2026-12-01': { datum: '2026-12-01', mahlzeiten: [], training_typ: 'Tag A', notiz: 'gut; "müde"' } }, { '2026-12-01': { hrv: 44.5, alkohol: false }, '2026-12-02': { hrv: 40 } }).split('\r\n');
     t('CSV: Kopf, Komma-Dezimal, 1/0, Text in Anführungszeichen, leere Felder', cv[0] === 'datum;training_typ;hrv;alkohol;notiz' && cv[1] === '2026-12-01;Tag A;44,5;0;"gut; ""müde"""' && cv[2] === '2026-12-02;;40;;', cv.slice(0, 3).join(' | '));
     t('Backup enthält Laborwerte', Array.isArray(JSON.parse(exportData()).labor.werte)); }
+  { // 2.15: Erinnerung und Health Connect
+    const p0 = remindPayload(undefined, '2026-11-13'), p1 = remindPayload({ datum: '2026-11-13', mahlzeiten: [{ zeit: '12:00', was: 'X', protein_g: 50 }], flohsamen: true }, '2026-11-13');
+    const full2 = { datum: '2026-11-13', mahlzeiten: [{ zeit: '12:15', was: 'Skyr-Bowl', protein_g: 83 }], flohsamen: true, supps_ok: true, meditation_ok: false, reveri_ok: false, atmung_ok: false, lesen_ok: true, alkohol: false, abends_gearbeitet: false, gewicht: 85.9, stress_n: 3, me_time_min: 120, arbeitsende: '18:40', training_typ: 'Tag A' };
+    t('Erinnerung: Zahl und Text der offenen Punkte, alles erfasst = 0', p0.n === 14 && /und 8 weitere$/.test(p0.text) && p1.n === 12 && remindPayload(full2, '2026-11-13').n === 0 && remindPayload(full2, '2026-11-13').text === 'Alles erfasst.', p0.text);
+    const hd = {}, n = hcMerge(hd, { days: { '2026-12-10': { gewicht: 85.4, schritte: 9000 }, '2026-12-12': { schritte: 4000, training: [{ typ: 'Kraft', start: '18:00', ende: '19:00', min: 60 }] }, '2026-11-01': { gewicht: 88 } } });
+    hcMerge(hd, { days: { '2026-12-12': { schritte: 5000, training: [{ typ: 'Kraft', start: '18:00', ende: '19:00', min: 60 }] } } });
+    const days = { '2026-12-10': { datum: '2026-12-10', mahlzeiten: [], gewicht: 86 } }, f = hcFill(days, Object.assign({}, hd, { '2026-12-11': { gewicht: 85.2 } }), '2026-12-13');
+    t('Health Connect: Tage ersetzen, Gewicht nur in leere Tage der letzten 14', n === 3 && hd['2026-12-12'].schritte === 5000 && f.join() === '2026-12-11' && days['2026-12-10'].gewicht === 86 && days['2026-12-11'].gewicht === 85.2 && days['2026-12-11'].gewicht_hc === true && !('gewicht_hc' in dayJson(days['2026-12-11'])), f.join());
+    const rw = rowsAll({}, {}, 135, { '2026-12-12': { schritte: 7000 } }, {}, hd);
+    t('Health Connect: eigene Spalten, Oura-Schritte bleiben', rw['2026-12-12'].schritte === 7000 && rw['2026-12-12'].hc_schritte === 5000 && rw['2026-12-12'].hc_training_min === 60 && rw['2026-12-10'].hc_schritte === 9000, JSON.stringify(rw['2026-12-12'])); }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };
@@ -3626,6 +3752,8 @@ publishSoon();
 bkAuto(false);
 ouraBgTake();
 ouraSync(false);
+remindApply();
+hcSync(false);
 if (scSync()) rerender();
 </script>
 </body>

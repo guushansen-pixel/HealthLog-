@@ -68,6 +68,66 @@ public class FileBridge {
     @android.webkit.JavascriptInterface
     public String appUsage(int days) { return ScreenTime.apps(activity, Math.max(1, Math.min(days, 60))); }
 
+    // ---- Abend-Erinnerung (seit 2.15), siehe Reminder.java ----------------------
+    @android.webkit.JavascriptInterface
+    public void remindConfig(boolean on, String hm) { Reminder.config(activity.getApplicationContext(), on, hm); }
+
+    /** Stand des heutigen Tags {date, n, text}; bei jeder Aenderung aus der Web-App. */
+    @android.webkit.JavascriptInterface
+    public void remindState(String json) { Reminder.state(activity.getApplicationContext(), json); }
+
+    @android.webkit.JavascriptInterface
+    public String remindStatus() { return Reminder.status(activity.getApplicationContext()); }
+
+    /** Android 13+: Benachrichtigungen erlauben; Ergebnis per window.hlPermDone('notify'). */
+    @android.webkit.JavascriptInterface
+    public void remindAllow() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) activity.runOnUiThread(() -> activity.requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, REQ_NOTIFY));
+        else js("hlPermDone", "'notify'");
+    }
+
+    @android.webkit.JavascriptInterface
+    public boolean remindTest() { try { return Reminder.notifyNow(activity.getApplicationContext(), true); } catch (Exception e) { return false; } }
+
+    // ---- Health Connect (seit 2.15), siehe HealthData.java ---------------------
+    private String hcResult = null;
+    private volatile boolean hcBusy = false;
+
+    @android.webkit.JavascriptInterface
+    public String hcStatus() { return HealthData.status(activity); }
+
+    /** Freigabe-Dialog von Health Connect; Ergebnis per window.hlPermDone('hc'). */
+    @android.webkit.JavascriptInterface
+    public void hcAllow() { activity.runOnUiThread(() -> HealthData.requestPerms(activity)); }
+
+    @android.webkit.JavascriptInterface
+    public void hcSettings() { activity.runOnUiThread(() -> HealthData.openSettings(activity)); }
+
+    /** Letzte `days` Tage im Hintergrund lesen; fertig: window.hlHcDone(), Inhalt per hcTake(). */
+    @android.webkit.JavascriptInterface
+    public boolean hcRead(final int days) {
+        if (hcBusy) return false;
+        hcBusy = true;
+        new Thread(() -> {
+            String r = HealthData.read(activity.getApplicationContext(), days);
+            synchronized (lock) { hcResult = r; }
+            hcBusy = false;
+            js("hlHcDone", "");
+        }, "HcRead").start();
+        return true;
+    }
+
+    @android.webkit.JavascriptInterface
+    public String hcTake() { synchronized (lock) { String s = hcResult; hcResult = null; return s == null ? "" : s; } }
+
+    private static final int REQ_NOTIFY = 4715;
+
+    /** Aus MainActivity.onRequestPermissionsResult (seit 2.15). */
+    void onPerm(int requestCode) {
+        if (requestCode == REQ_NOTIFY) js("hlPermDone", "'notify'");
+        else if (requestCode == HealthData.REQ_PERM) js("hlPermDone", "'hc'");
+    }
+
     // ---- Oura (seit v1.6): einziger Netzzugriff, siehe OuraClient.java ------
     private String ouraResult = null;
     private volatile boolean ouraBusy = false;
@@ -310,6 +370,7 @@ public class FileBridge {
         this.webView = webView;
         ai();   // Status frueh pruefen, damit der Dialog sofort weiss, ob Nano bereit ist
         OuraBg.schedule(activity.getApplicationContext());   // Oura-Abruf morgens im Hintergrund (seit 2.12)
+        Reminder.schedule(activity.getApplicationContext());   // Abend-Erinnerung (seit 2.15)
     }
 
     @JavascriptInterface
