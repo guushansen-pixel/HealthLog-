@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.12.1 (code 30) – 2026-12-13
+
+- OuraBg protokolliert Start, Ergebnis und Übernahme (logcat-Tag `OuraBg`), weil der Test am Gerät ohne Spur blieb. Fußzeile zeigte noch „v2.8“.
+
 ## 2.12 (code 29) – 2026-12-13
 
 - **Oura im Hintergrund**: `OuraBg.java` (BroadcastReceiver) weckt morgens 06:30, 08:30, 10:30 per `setAndAllowWhileIdle` (ungenau, keine Sonderberechtigung), holt die letzten 8 Tage wie der App-Abruf und legt sie in `files/oura_bg.json`; nach Neustart/Update neu geplant (`RECEIVE_BOOT_COMPLETED`). Die App mischt die Datei beim Start/Zurückkehren ein (`ouraBgTake`), Einstellungen zeigen „im Hintergrund …“. Selbsttest 116/116.

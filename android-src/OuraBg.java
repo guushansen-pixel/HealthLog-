@@ -39,15 +39,16 @@ public class OuraBg extends BroadcastReceiver {
     }
 
     private static void run(Context c) throws Exception {
-        if (!OuraClient.status(c).contains("\"connected\":true")) return;
+        Log.i(TAG, "Abruf startet");
+        if (!OuraClient.status(c).contains("\"connected\":true")) { Log.i(TAG, "nicht verbunden"); return; }
         SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
         long now = System.currentTimeMillis();
         String r = OuraClient.fetch(c, f.format(new Date(now - 8L * 24 * 3600 * 1000)), f.format(new Date(now + 24L * 3600 * 1000)));
-        if (r == null || r.contains("\"error\"")) { Log.i(TAG, "kein Ergebnis"); return; }
+        if (r == null || r.contains("\"error\"")) { Log.i(TAG, "kein Ergebnis: " + (r == null ? "null" : r.substring(0, Math.min(120, r.length())))); return; }
         String out = "{\"at\":" + now + ",\"data\":" + r + "}";
         File tmp = new File(c.getFilesDir(), "oura_bg.json.tmp");
         try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(out.getBytes(StandardCharsets.UTF_8)); }
-        if (!tmp.renameTo(new File(c.getFilesDir(), "oura_bg.json"))) Log.w(TAG, "rename");
+        if (!tmp.renameTo(new File(c.getFilesDir(), "oura_bg.json"))) Log.w(TAG, "rename"); else Log.i(TAG, "abgelegt, " + out.length() + " Zeichen");
     }
 
     /** Naechsten Weckzeitpunkt setzen (ersetzt einen vorhandenen). */
@@ -74,7 +75,8 @@ public class OuraBg extends BroadcastReceiver {
     /** Abgelegtes Ergebnis holen und loeschen ("" wenn keins). */
     static String take(Context c) {
         File f = new File(c.getFilesDir(), "oura_bg.json");
-        if (!f.exists()) return "";
+        if (!f.exists()) { Log.i(TAG, "take: keine Datei"); return ""; }
+        Log.i(TAG, "take: Datei uebernommen");
         try {
             byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
             return new String(b, StandardCharsets.UTF_8);
