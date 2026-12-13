@@ -58,6 +58,7 @@ HealthLog-App"): nicht ändern, ohne den Skill nachzuziehen.
 ## Datenmodell (localStorage)
 
 - `healthlog.days.v1`: Objekt Datum → Tag (Felder wie oben, dazu `datum`)
+- `healthlog.labor.v1` (seit 2.15): `werte` [{datum, k, v, name?, unit?}], k aus `LAB_KEYS` oder `x:<name>` für eigene Werte
 - `healthlog.settings.v1`: `ziel` (Protein-Untergrenze), `vorlagen`
   [{was, g}], `lastExport`, `schema`
 

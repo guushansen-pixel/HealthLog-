@@ -109,3 +109,5 @@ v2.13 (code 31, 2026-12-13): **Deine Apps** (`AP_LIST`, `apMerge`, `apSync`, `ap
 v2.13.1 (code 32, 2026-12-13): Sprachbefehle nehmen Tag/Uhrzeit aus `at` des Briefkastens (`applyCmd`), Backup mit `screen`/`apps`/`sim`, Speicherwarnung je Bereich (`saveFail`, `storeRaw`). Selbsttest 120/120. Am Gerät ungetestet.
 
 v2.14 (code 33, 2026-12-13): `OuraClient.morning` antwortet aus dem Speicher und frischt im Hintergrund auf (`morningFetch`, auch aus `OuraBg`); `fetch` meldet `gaps`, Web `ouraGaps` (Hinweis, Nachholen nach 15 min bei 429/5xx); Diagnose-Seite `VIEWS.diag` (`diagRows`/`diagCtx`/`diagText`, Format HEALTHLOG-DIAGNOSE). APKs als GitHub-Release, `dist/` in .gitignore. Selbsttest 123/123. Am Gerät ungetestet.
+
+v2.15 (code 34, 2026-12-13): Ideen aus Vergleichs-Apps: Raster „Alles auf einen Blick“ (`corrGrid`), Ansicht Jahr (`jahrCells`), Basis-Abweichung auf der Oura-Karte (`baseDev`, 30 Nächte), Laborwerte (`VIEWS.labor`, `healthlog.labor.v1`, Format LABORWERTE, im Backup), CSV-Export (`csvText`, Bridge `saveFileAs`). Selbsttest 129/129, im Browser mit erfundenen 300 Tagen angesehen.

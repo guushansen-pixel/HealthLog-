@@ -324,6 +324,19 @@ public class FileBridge {
         });
     }
 
+    /** Wie saveFile, aber mit eigenem MIME-Typ (seit 2.15 fuer CSV, sonst haengt der Dateimanager .json an). */
+    @JavascriptInterface
+    public void saveFileAs(String name, String text, String mime) {
+        synchronized (lock) { pendingSave = text; }
+        activity.runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType(mime == null || mime.isEmpty() ? "*/*" : mime);
+            i.putExtra(Intent.EXTRA_TITLE, name);
+            start(i, REQ_SAVE, "hlFileSaved", "false");
+        });
+    }
+
     @JavascriptInterface
     public void openFile() {
         activity.runOnUiThread(() -> {
