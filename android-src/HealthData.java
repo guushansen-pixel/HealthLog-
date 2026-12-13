@@ -75,7 +75,7 @@ public final class HealthData {
     static void openSettings(Activity a) {
         try { a.startActivity(new Intent(HealthConnectManager.ACTION_MANAGE_HEALTH_PERMISSIONS).putExtra(Intent.EXTRA_PACKAGE_NAME, a.getPackageName())); }
         catch (Exception e) {
-            try { a.startActivity(new Intent(HealthConnectManager.ACTION_HEALTH_HOME_SETTINGS)); } catch (Exception ignored) {}
+            try { a.startActivity(new Intent("android.health.connect.action.HEALTH_HOME_SETTINGS")); } catch (Exception ignored) {}
         }
     }
 
