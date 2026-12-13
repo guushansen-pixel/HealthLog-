@@ -180,9 +180,11 @@ function dayJson(d) {
     if (typeof fiberDay === 'function') { const f = fiberDay(d); if (f.known === f.meals) j.ballaststoffe_g = Math.round(f.g); }
   }
   FLAGS.forEach(f => { if (d[f[0]] !== undefined) j[f[0]] = !!d[f[0]]; });
-  ['gewicht', 'stress_n', 'energie_n', 'me_time_min', 'ellbogen_n', 'padel_min'].forEach(k => { if (isSet(d[k])) j[k] = +d[k]; });
-  ['arbeitsende', 'koffein_zuletzt', 'training_typ', 'padel_format', 'notiz'].forEach(k => { if (isSet(d[k])) j[k] = d[k]; });
+  ['gewicht', 'stress_n', 'energie_n', 'me_time_min', 'ellbogen_n', 'padel_min', 'alkohol_getraenke', 'wasser_l'].forEach(k => { if (isSet(d[k])) j[k] = +d[k]; });
+  ['arbeitsende', 'koffein_zuletzt', 'training_typ', 'training_ende', 'padel_format', 'notiz'].forEach(k => { if (isSet(d[k])) j[k] = d[k]; });
   if (j.training_typ !== 'Padel') { delete j.padel_min; delete j.padel_format; }
+  if (!j.training_typ || j.training_typ === 'Ruhetag') delete j.training_ende;
+  if (j.alkohol !== true) delete j.alkohol_getraenke;
   return j;
 }
 // Reine Formatfunktion: lesbare Zeilen, darunter derselbe Tag als JSON.
@@ -203,13 +205,16 @@ function logText(d, ziel) {
   if (isSet(d.energie_n)) w.push('Energie ' + d.energie_n);
   if (isSet(d.me_time_min)) w.push('Me-Time ' + d.me_time_min + ' min');
   if (isSet(d.ellbogen_n)) w.push('Ellbogen ' + d.ellbogen_n + '/10');
+  if (d.alkohol === true && isSet(d.alkohol_getraenke)) w.push('Alkohol ' + (d.alkohol_getraenke >= 5 ? '5+' : d.alkohol_getraenke) + ' Getränke');
+  if (isSet(d.wasser_l)) w.push('Wasser ' + (+d.wasser_l) + ' l');
   if (w.length) L.push(w.join(' | '));
   const z = [];
   if (isSet(d.arbeitsende)) z.push('Arbeitsende ' + d.arbeitsende);
   if (isSet(d.koffein_zuletzt)) z.push('Koffein zuletzt ' + d.koffein_zuletzt);
   if (z.length) L.push(z.join(' | '));
   if (isSet(d.training_typ)) L.push('Training: ' + d.training_typ +
-    (d.training_typ === 'Padel' && (isSet(d.padel_min) || isSet(d.padel_format)) ? ' (' + [isSet(d.padel_min) ? d.padel_min + ' min' : '', d.padel_format || ''].filter(Boolean).join(', ') + ')' : ''));
+    (d.training_typ === 'Padel' && (isSet(d.padel_min) || isSet(d.padel_format)) ? ' (' + [isSet(d.padel_min) ? d.padel_min + ' min' : '', d.padel_format || ''].filter(Boolean).join(', ') + ')' : '') +
+    (isSet(d.training_ende) && d.training_typ !== 'Ruhetag' ? ', Ende ' + d.training_ende : ''));
   if (isSet(d.notiz)) L.push('Notiz: ' + String(d.notiz).replace(/\s*\n\s*/g, ' / '));
   const o = openItems(d);
   L.push('Offen: ' + (o.length ? o.join(', ') : 'nichts'));
@@ -330,6 +335,7 @@ const HABITS = [
   ['essen_spaet', 'Letzte Mahlzeit ab 20 Uhr', r => r.essen_spaet], ['fett_tag', 'Fett-Tag', r => r.fett_tag], ['ballast_ok', 'Ballaststoffe ≥ 30 g', r => r.ballast_ok], ['bett_spaet', 'Ins Bett nach 23:30 (Oura)', r => r.bett_spaet],
   ['handy_abend', 'Handy abends ≥ 45 min', r => r.handy_abend], ['handy_spaet', 'Handy nach 23 Uhr ≥ 15 min', r => r.handy_spaet],
   ['sofa_eingenickt', 'Auf dem Sofa eingenickt', r => r.sofa_eingenickt], ['stress_hoch', 'Stress ≥ 4', r => r.stress_hoch],
+  ['training_spaet', 'Training endet ab 20 Uhr', r => r.training_spaet], ['alkohol_viel', 'Alkohol ≥ 3 Getränke', r => r.alkohol_viel], ['wasser_ok', 'Wasser ≥ 2 l', r => r.wasser_ok],
 ];
 // [Feld, Name, besser: +1 hoeher / -1 niedriger, lag, Einheit]
 const OUTCOMES = [
@@ -358,6 +364,9 @@ function dayRow(d, met, ziel) {
     if (isSet(d.me_time_min)) r.me_time = +d.me_time_min >= 60;
     if (d.atmung_ok !== undefined && r.atmung_ok !== true) r.atmung_ok = d.atmung_ok;
     if (isSet(d.stress_n)) r.stress_hoch = +d.stress_n >= 4;
+    if (isSet(d.training_ende) && t && t !== 'Ruhetag') r.training_spaet = d.training_ende >= '20:00';
+    if (d.alkohol === false) r.alkohol_viel = false; else if (d.alkohol === true && isSet(d.alkohol_getraenke)) r.alkohol_viel = +d.alkohol_getraenke >= 3;
+    if (isSet(d.wasser_l)) r.wasser_ok = +d.wasser_l >= 2;
     if (d.krampf_nacht !== undefined || isSet(d.stress_n) || (d.mahlzeiten || []).length) r.krampf_nacht_pct = d.krampf_nacht === true ? 100 : 0;
   }
   if (r.stress_uebungen !== undefined) r.stress_uebung = r.stress_uebungen > 0;
@@ -881,7 +890,7 @@ function ouraSettingsCard() {
   return h + '<div class="muted small" style="margin-top:6px">Einziger Netzzugriff von HealthLog: nur die Oura-Server. Alles andere bleibt offline.</div></div>';
 }
 
-const VALUE_KEYS = { stress_n: [1, 5], energie_n: [1, 5], gewicht: [30, 250], me_time_min: [0, 600], ellbogen_n: [0, 10], padel_min: [0, 300] };
+const VALUE_KEYS = { stress_n: [1, 5], energie_n: [1, 5], gewicht: [30, 250], me_time_min: [0, 600], ellbogen_n: [0, 10], padel_min: [0, 300], alkohol_getraenke: [1, 20], wasser_l: [0, 8] };
 /** Einen Befehl auf die Tage anwenden; liefert true, wenn sich etwas geaendert hat. Rein (Selbsttest). */
 function applyCmd(days, c) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(c.date || '') ? c.date : today();
@@ -1295,6 +1304,8 @@ const ACT = {
   elb(v) { mut(d => toggle(d, 'ellbogen_n', +v)); },
   train(v) { mut(d => toggle(d, 'training_typ', v)); },
   pformat(v) { mut(d => toggle(d, 'padel_format', v)); },
+  alkn(v) { mut(d => { toggle(d, 'alkohol_getraenke', +v); if (isSet(d.alkohol_getraenke)) d.alkohol = true; }); },
+  wasser(v) { mut(d => { const x = Math.round(((+d.wasser_l || 0) + +v) * 100) / 100; if (x <= 0) delete d.wasser_l; else d.wasser_l = x; }); },
   now(k) { mut(d => { d[k] = nowHM(); }); },
   copy(v, el) {
     copyText(logText(getDay(), db.settings.ziel), ok => {
@@ -2108,11 +2119,35 @@ function wkText(mo) {
   if (lv.length) lv.forEach(x => L.push('- ' + x.t + ': ' + x.w)); else L.push('- keine Regel greift');
   const jw = db.kalter.progs.filter(x => x.start <= s.so && jwEnd(x) >= s.mo && (!x.closed || x.closed >= s.mo));
   if (jw.length) { L.push('', 'JÜNGER WERDEN'); jw.forEach(x => { const d = jwDef(x), from = x.start > s.mo ? x.start : s.mo, n = Array.from({ length: 7 }, (_, i) => addDays(s.mo, i)).filter(dt => dt >= from && dt <= today() && ((x.done || {})[dt] || (d.auto && rows[dt] && d.auto(rows[dt])))).length; L.push(d.name + ': ' + n + ' von ' + d.perWeek + ' ' + d.unit + (x.start > s.mo ? ' (Start ' + dLabel(x.start) + ')' : '')); }); }
+  { const sp = spWeek(mo); if (sp.bettN) L.push('', spText(sp)); }
   const ex = activeExp(); if (ex) { const st = expStats(ex, rows); L.push('', 'EXPERIMENT', ex.name + ': umgesetzt ' + st.done + ' von ' + st.daysRun + ' Tagen'); }
   L.push('', 'Vorvorwoche 4x4: ' + (pp.vier ? 'ja' : 'nein') + '. Muster, Progression und Entscheidung bitte im Wochencheck.');
   return L.join('\n');
 }
 let wkSel = null;
+// Schlafplan vom 26.09.2026 (8-Wochen-Plan, Endzustand). Abend -> spaeteste Bettzeit, Morgen -> spaetestes Aufstehen (nur Wochenende).
+// Oura-Eintrag am Datum D = Nacht vor D: bett_start ist der Abend D-1, aufwachen der Morgen D.
+const SP_BETT = { 0: '23:30', 1: '23:30', 2: '23:30', 3: '23:30', 4: '23:30', 5: '00:45', 6: '00:45' }, SP_AUF = { 6: '09:00', 0: '08:00' }, SP_TOL_BETT = 15, SP_TOL_AUF = 30;
+function spMin(hm, night) { const p = String(hm).split(':'); let m = +p[0] * 60 + +p[1]; if (night && m < 720) m += 1440; return m; }
+function spWeek(mo, od) {
+  od = od || (db.oura ? db.oura.days : {});
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const e = addDays(mo, i), m = addDays(e, 1), n = od[m] || {}, x = { abend: e, morgen: m, bettZiel: SP_BETT[wd(e)], aufZiel: SP_AUF[wd(m)] || null };
+    if (n.bett_start) { x.bett = n.bett_start; x.bettOk = spMin(n.bett_start, true) <= spMin(x.bettZiel, true) + SP_TOL_BETT; }
+    if (n.aufwachen) { x.auf = n.aufwachen; if (x.aufZiel) x.aufOk = spMin(n.aufwachen) <= spMin(x.aufZiel) + SP_TOL_AUF; }
+    days.push(x);
+  }
+  const wn = [1, 2, 3, 4].map(i => od[addDays(mo, i)]).filter(y => y && y.schlaf_h != null), mon = od[addDays(mo, 7)];
+  return { days, bettOk: days.filter(x => x.bettOk === true).length, bettN: days.filter(x => x.bett).length,
+    montag: mon && mon.schlaf_h != null ? { schlaf_h: mon.schlaf_h, latenz_min: mon.latenz_min } : null,
+    werktag: wn.length ? { schlaf_h: mean(wn.map(y => y.schlaf_h)), latenz_min: wn.some(y => y.latenz_min != null) ? mean(wn.filter(y => y.latenz_min != null).map(y => y.latenz_min)) : null } : null };
+}
+function spText(sp) {
+  const we = sp.days.filter(x => x.aufZiel && x.auf).map(x => WD[wd(x.morgen)] + ' auf ' + x.auf + ' (Ziel ' + x.aufZiel + ')');
+  return 'Schlafplan: Bett im Plan ' + sp.bettOk + '/' + sp.bettN + ' Abende' + (we.length ? '; ' + we.join(', ') : '') +
+    (sp.montag ? '; Montagsnacht ' + deN(sp.montag.schlaf_h, 1) + ' h' + (sp.montag.latenz_min != null ? ', Einschlafen ' + Math.round(sp.montag.latenz_min) + ' min' : '') : '');
+}
 function viewWoche() {
   const thisMo = wkMonday(today()), def = wd(today()) === 0 ? thisMo : addDays(thisMo, -7);
   if (!wkSel) wkSel = def;
@@ -2128,6 +2163,14 @@ function viewWoche() {
   h += '<div class="card"><h2>Schlaf & Erholung</h2>' + big('Schlaf Ø', s.schlaf, p.schlaf, ' h', 1, 1) + big('Einschlafdauer Ø', s.latenz, p.latenz, ' min', 0, -1) + big('Effizienz Ø', s.eff, p.eff, ' %', 0, 1) +
     big('Readiness Ø', s.readiness, p.readiness, '', 0, 1) + big('HRV Ø', s.hrv, p.hrv, ' ms', 0, 1) + big('Ruhepuls Ø', s.ruhepuls, p.ruhepuls, '', 0, -1) +
     '<div class="muted small" style="margin-top:4px">Pfeil: gegen die Vorwoche.</div></div>';
+  const sp = spWeek(wkSel);
+  if (sp.bettN) h += '<div class="card"><h2>Schlafplan</h2>' + sp.days.filter(x => x.bett || x.auf).map(x =>
+    '<div class="item"><div class="grow">' + WD[wd(x.abend)] + ' → ' + WD[wd(x.morgen)] + '<div class="muted small">Bett bis ' + x.bettZiel + (x.aufZiel ? ' · auf bis ' + x.aufZiel : '') + '</div></div>' +
+    '<b class="' + (x.bettOk ? 'good' : x.bettOk === false ? 'bad' : 'muted') + '">' + esc(x.bett || '–') + '</b>' +
+    (x.aufZiel ? '<b class="' + (x.aufOk ? 'good' : x.aufOk === false ? 'bad' : 'muted') + '" style="margin-left:10px">' + esc(x.auf || '–') + '</b>' : '') + '</div>').join('') +
+    '<div class="item"><div class="grow">Bett im Plan</div><b>' + sp.bettOk + '/' + sp.bettN + '</b></div>' +
+    (sp.montag ? '<div class="item"><div class="grow">Montagsnacht' + (sp.werktag ? '<div class="muted small">Di–Fr Ø ' + deN(sp.werktag.schlaf_h, 1) + ' h' + (sp.werktag.latenz_min != null ? ', ' + Math.round(sp.werktag.latenz_min) + ' min' : '') + '</div>' : '') + '</div><b>' + deN(sp.montag.schlaf_h, 1) + ' h' + (sp.montag.latenz_min != null ? ' · ' + Math.round(sp.montag.latenz_min) + ' min' : '') + '</b></div>' : '') +
+    '<div class="muted small" style="margin-top:4px">Zielzeiten aus deinem Schlafplan vom 26.09. (Mo–Do und So bis 23:30, Fr/Sa bis 0:45; Sa auf bis 9:00, So bis 8:00), 15 bzw. 30 min Spielraum. Zeiten von Oura.</div></div>';
   h += '<div class="card"><h2>Ernährung & Kopf</h2>' + big('Protein Ø', s.protein, p.protein, ' g', 0, 0) + big('Ballaststoffe Ø', s.ballast, p.ballast, ' g', 0, 1) + big('Gewicht Ø', s.gewicht, p.gewicht, ' kg', 1, 0) +
     big('Stress Ø', s.stress, p.stress, '', 1, -1) + big('Me-Time Ø', s.meTime, p.meTime, ' min', 0, 0) +
     '<div class="item"><div class="grow">Meditation · Lesen</div><b>' + s.meditation + '/7 · ' + s.lesen + '/7</b></div></div>';
@@ -2222,6 +2265,7 @@ VIEWS.home = () => {
     h += '<div class="card"><h2>Wochenbilanz KW ' + isoWeek(mo) + '</h2><div class="small">' + (lv.length ? lv.length + (lv.length === 1 ? ' Stellschraube' : ' Stellschrauben') + ': ' + esc(lv.map(x => x.t).join(' · ')) : 'Keine Regel aus dem Wochencheck greift.') + '</div><button class="block" data-a="wkopen" data-v="' + mo + '">Woche ansehen</button></div>'; }
   h += '<div class="card"><h2>Heute geklappt? (tippen: ja → nein → offen)</h2><div class="chips">' +
     FLAGS.map(f => chip((d[f[0]] === true ? '✓ ' : d[f[0]] === false ? '✗ ' : '') + f[1], d[f[0]] === true ? 'on' : d[f[0]] === false ? 'no' : '', 'flag', f[0])).join('') + '</div>' +
+    (d.alkohol === true ? '<label class="f">Alkohol: wie viele Getränke? (Bier, Glas Wein, Radler …)</label><div class="chips">' + [1, 2, 3, 4, 5].map(n => chip(n === 5 ? '5+' : n, 'num' + (d.alkohol_getraenke === n ? ' on' : ''), 'alkn', n)).join('') + '</div>' : '') +
     (FLAGS.some(f => f[2] && d[f[0]] === undefined) ? '<button class="block ghost small" data-a="allno">Alle offenen auf „nein“</button>' : '') + '</div>';
 
   const nums = (a, key) => [1, 2, 3, 4, 5].map(n => chip(n, 'num' + (d[key] === n ? ' on' : ''), a, n)).join('');
@@ -2230,7 +2274,8 @@ VIEWS.home = () => {
     '<label class="f">Stress (1 niedrig – 5 sehr hoch)</label><div class="chips">' + nums('stress', 'stress_n') + '</div>' +
     '<label class="f">Energie (optional)</label><div class="chips">' + nums('energie', 'energie_n') + '</div>' +
     '<label class="f">Me-Time (Minuten)</label><div class="chips">' + ME_TIME.map(n => chip(n, 'num' + (d.me_time_min === n ? ' on' : ''), 'me', n)).join('') + '</div>' +
-    '<input type="number" class="short" inputmode="numeric" placeholder="andere" data-f="me_time_min" style="margin-top:7px" value="' + (isSet(d.me_time_min) && ME_TIME.indexOf(d.me_time_min) < 0 ? d.me_time_min : '') + '"></div>';
+    '<input type="number" class="short" inputmode="numeric" placeholder="andere" data-f="me_time_min" style="margin-top:7px" value="' + (isSet(d.me_time_min) && ME_TIME.indexOf(d.me_time_min) < 0 ? d.me_time_min : '') + '">' +
+    '<label class="f">Wasser (optional): <b>' + (isSet(d.wasser_l) ? String(+d.wasser_l).replace('.', ',') + ' l' : '–') + '</b></label><div class="chips">' + chip('+ Glas 0,25', '', 'wasser', 0.25) + chip('+ Flasche 0,5', '', 'wasser', 0.5) + (isSet(d.wasser_l) ? chip('− 0,25', '', 'wasser', -0.25) : '') + '</div></div>';
 
   const time = (k, label) => '<label class="f">' + label + '</label><div class="row"><input type="time" class="short" data-f="' + k + '" value="' + esc(d[k] || '') + '"><button data-a="now" data-v="' + k + '">Jetzt</button></div>';
   h += '<div class="card"><h2>Zeiten</h2>' + time('arbeitsende', 'Arbeitsende') + time('koffein_zuletzt', 'Letzter Kaffee (optional)') + '</div>';
@@ -2238,6 +2283,7 @@ VIEWS.home = () => {
   h += '<div class="card"><h2>Training</h2><div class="chips">' + TRAINING.map(t => chip(t, d.training_typ === t ? 'on' : '', 'train', t)).join('') + '</div>' +
     (d.training_typ === 'Padel' ? '<label class="f">Padel: Dauer und Format</label><div class="row"><input type="number" class="short" inputmode="numeric" placeholder="min" data-f="padel_min" value="' + (isSet(d.padel_min) ? d.padel_min : '') + '">' +
       chip('Einzel', d.padel_format === 'Einzel' ? 'on' : '', 'pformat', 'Einzel') + chip('Doppel', d.padel_format === 'Doppel' ? 'on' : '', 'pformat', 'Doppel') + '</div>' : '') +
+    (d.training_typ && d.training_typ !== 'Ruhetag' ? time('training_ende', 'Training beendet um (optional)') : '') +
     '<details' + (isSet(d.ellbogen_n) ? ' open' : '') + '><summary>Ellbogen am Morgen danach (0–10)</summary><div class="chips">' +
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => chip(n, 'tiny' + (d.ellbogen_n === n ? ' on' : ''), 'elb', n)).join('') + '</div></details></div>';
 
@@ -2967,6 +3013,22 @@ function hlTests() {
     t('Essen: Fett-Tag wie im Debrief-Skill (Schinken, Käse ab 60 g – Döner nicht)', photoFett([fr('Kochschinken', 50)]) && photoFett([fr('Käse', 30), fr('Mozzarella', 40)]) && !photoFett([fr('Käse', 30)]) && !photoFett([fr('Döner', 350)]) && !photoFett([fr('Putenbrust', 60)]));
     t('Essen: Ballaststoffe aus dem Namen geschätzt', guessFiber('Skyr-Bowl') === 4 && guessFiber('Brot Pute/Käse') === 3 && guessFiber('2 Scheiben Vollkornbrot') === 6 && guessFiber('Whey-Isolate-Shake') === 0 && guessFiber('Skyr 500 g') === 0 && guessFiber('Döner') === 5 && guessFiber('Proteinriegel') === 3 && guessFiber('📷 Linsen (gekocht) 150 g, Reis (gekocht) 200 g') === 12.8 && guessFiber('Omas Spezial') === null, [guessFiber('Brot Pute/Käse'), guessFiber('2 Scheiben Vollkornbrot'), guessFiber('📷 Linsen (gekocht) 150 g, Reis (gekocht) 200 g')].join());
     t('Essen: Ballaststoffe im Foto (60 g Hafer = 6 g)', Math.round(rowFiber({ food: FOODS.findIndex(f => f[0] === 'Haferflocken'), g: 60 })) === 6);
+    { const j = dayJson({ datum: T0, mahlzeiten: [], alkohol: true, alkohol_getraenke: 3, wasser_l: 1.75, training_typ: 'Tag A', training_ende: '20:15' }),
+        j2 = dayJson({ datum: T0, mahlzeiten: [], alkohol: false, alkohol_getraenke: 3, training_typ: 'Ruhetag', training_ende: '20:15' }),
+        r = dayRow({ datum: T0, mahlzeiten: [], alkohol: true, alkohol_getraenke: 3, wasser_l: 1.75, training_typ: 'Tag A', training_ende: '20:15' }, {}, 135),
+        tx = logText({ datum: T0, mahlzeiten: [], alkohol: true, alkohol_getraenke: 5, wasser_l: 2, training_typ: 'Tag A', training_ende: '20:15' }, 135);
+      t('Getraenke, Wasser, Trainingsende im Export', j.alkohol_getraenke === 3 && j.wasser_l === 1.75 && j.training_ende === '20:15' && !('alkohol_getraenke' in j2) && !('training_ende' in j2) &&
+        /Alkohol 5\+ Getränke/.test(tx) && /Wasser 2 l/.test(tx) && /Tag A, Ende 20:15/.test(tx));
+      t('Getraenke, Wasser, Trainingsende als Gewohnheit', r.alkohol_viel === true && r.wasser_ok === false && r.training_spaet === true && ['alkohol_viel', 'wasser_ok', 'training_spaet'].every(k => HABITS.some(h => h[0] === k))); }
+    { const mo = '2026-11-30', od = {}; // Mo 30.11.; Eintrag am Datum D = Nacht vor D
+      od['2026-12-01'] = { bett_start: '23:20', aufwachen: '06:20', schlaf_h: 6.2, latenz_min: 20 };  // Mo-Abend ok
+      od['2026-12-02'] = { bett_start: '00:10', aufwachen: '06:20', schlaf_h: 5.5, latenz_min: 30 };  // Di-Abend zu spaet
+      od['2026-12-05'] = { bett_start: '00:50', aufwachen: '09:45', schlaf_h: 8 };                    // Fr-Abend ok, Sa auf zu spaet
+      od['2026-12-06'] = { bett_start: '00:40', aufwachen: '08:20', schlaf_h: 7.5 };                  // Sa-Abend ok, So auf ok (Spielraum)
+      od['2026-12-07'] = { bett_start: '23:25', aufwachen: '06:20', schlaf_h: 6.4, latenz_min: 18 };  // So-Abend ok, Montagsnacht
+      const sp = spWeek(mo, od), di = sp.days[1], fr = sp.days[4], sa = sp.days[5];
+      t('Schlafplan: Bettzeiten und Wochenend-Aufstehen', sp.bettN === 5 && sp.bettOk === 4 && di.bettOk === false && fr.aufZiel === '09:00' && fr.aufOk === false && sa.aufOk === true && sp.days[0].aufZiel === null &&
+        sp.montag.schlaf_h === 6.4 && Math.abs(sp.werktag.schlaf_h - 5.85) < 0.01 && /Bett im Plan 4\/5/.test(spText(sp)) && /Sa auf 09:45 \(Ziel 09:00\)/.test(spText(sp)), JSON.stringify(sp.days.map(x => [x.bettOk, x.aufOk]))); }
     { const j = dayJson({ datum: T0, mahlzeiten: [], sofa_eingenickt: true, krampf_nacht: true });
       t('Krampf/Sofa: Felder im Export, nicht Pflicht', j.sofa_eingenickt === true && j.krampf_nacht === true && !('krampf_belastung' in j) && !openItems({ datum: T0, mahlzeiten: [] }).some(x => /Krampf|Sofa/.test(x)));
       const rr = {}; for (let i = 0; i < 20; i++) { const dt = addDays(T0, -i); rr[dt] = dayRow({ datum: dt, mahlzeiten: [], stress_n: i % 2 ? 5 : 2, krampf_nacht: i % 2 === 0 ? true : undefined }, {}, 135); }

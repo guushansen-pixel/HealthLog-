@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.10 (code 27) – 2026-12-13
+
+- **Alkohol-Menge**: bei Alkohol = ja Chips 1–5+ (`alkohol_getraenke`, nur mit `alkohol: true` im Export). **Wasser**: + 0,25 / + 0,5 / − 0,25 l (`wasser_l`). **Trainingsende**: Uhrzeit mit „Jetzt“ (`training_ende`, nicht bei Ruhetag). Alles freiwillig, nie Lücke.
+- „Was hilft?“: Gewohnheiten `training_spaet` (Ende ab 20 Uhr), `alkohol_viel` (≥ 3), `wasser_ok` (≥ 2 l).
+- **Woche → Schlafplan** (`SP_BETT`, `SP_AUF`, `spWeek`, `spText`): Bettzeit je Abend gegen den Schlafplan vom 26.09. (Mo–Do und So 23:30, Fr/Sa 0:45, +15 min), Aufstehen Sa 9:00 / So 8:00 (+30 min), Montagsnacht gegen Di–Fr; Zeile auch in der WOCHENBILANZ.
+- Skills debrief und wochencheck ergänzt. Selbsttest 111/111.
+
 ## 2.9 (code 26) – 2026-12-12
 
 - **Krämpfe und Sofa**: drei freiwillige Ja/Nein-Knöpfe `sofa_eingenickt`, `krampf_nacht` (Krampf in der Nacht vor dem Tag, morgens getippt), `krampf_belastung`. Nie Pflicht, ohne Tap zählt der Tag als „nein“.
