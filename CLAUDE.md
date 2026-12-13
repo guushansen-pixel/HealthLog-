@@ -107,3 +107,5 @@ v2.12 (code 29, 2026-12-13): **Oura-Hintergrundabruf** (`android-src/OuraBg.java
 v2.13 (code 31, 2026-12-13): **Deine Apps** (`AP_LIST`, `apMerge`, `apSync`, `apRows`, `VIEWS.apps`, `apWeekLine`; native `ScreenTime.apps` + Bridge `appUsage`, nur com.daniel.*). Daniel hat der Ausweitung der Nutzungsdaten auf seine eigenen Apps zugestimmt (2026-12-13); fremde Apps bleiben tabu. Selbsttest 117/117.
 
 v2.13.1 (code 32, 2026-12-13): Sprachbefehle nehmen Tag/Uhrzeit aus `at` des Briefkastens (`applyCmd`), Backup mit `screen`/`apps`/`sim`, Speicherwarnung je Bereich (`saveFail`, `storeRaw`). Selbsttest 120/120. Am Gerät ungetestet.
+
+v2.14 (code 33, 2026-12-13): `OuraClient.morning` antwortet aus dem Speicher und frischt im Hintergrund auf (`morningFetch`, auch aus `OuraBg`); `fetch` meldet `gaps`, Web `ouraGaps` (Hinweis, Nachholen nach 15 min bei 429/5xx); Diagnose-Seite `VIEWS.diag` (`diagRows`/`diagCtx`/`diagText`, Format HEALTHLOG-DIAGNOSE). APKs als GitHub-Release, `dist/` in .gitignore. Selbsttest 123/123. Am Gerät ungetestet.

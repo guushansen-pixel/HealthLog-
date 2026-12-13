@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.14 (code 33) – 2026-12-13
+
+- **Morgenblatt hängt nicht mehr**: `query …/oura` antwortet sofort aus dem Speicher (`at` zeigt das Alter) und frischt im Hintergrund auf, wenn der Stand älter als 10 Minuten ist (`OuraClient.morning`/`morningFetch`). Nur der allererste Aufruf ohne Speicher wartet. `OuraBg` frischt die Tagesform morgens mit auf; bei einem Fehler bleibt der alte Stand.
+- **Oura-Lücken sichtbar**: `OuraClient.fetch` meldet Endpunkte, die nicht (ganz) kamen, als `gaps` (z. B. `daily_stress: HTTP 429`), auch für die Herz-Endpunkte. Web `ouraGaps`: Hinweis auf der Oura-Karte (heute) und in den Einstellungen; bei 429/5xx holt HealthLog nach 15 Minuten nach statt nach 2 Stunden.
+- **Diagnose** (Einstellungen → „Läuft alles?“, `VIEWS.diag`, rein `diagRows`/`diagText`): Brücke, Speicher, Oura (Abruf, Freigaben, Hintergrund, Lücken), Bildschirmzeit, Deine Apps, Lieferungen heute, Sicherung, Gemini Nano; „Für Claude kopieren“ als HEALTHLOG-DIAGNOSE ohne Gesundheitswerte.
+- README verweist auf die GitHub-Releases; `dist/` ist nicht mehr im Repo.
+- Selbsttest 123/123.
+
 ## 2.13.1 (code 32) – 2026-12-13
 
 - **Sprachbefehle mit echter Zeit**: Ohne `date`/`zeit` im Befehl nimmt `applyCmd` jetzt Tag und Uhrzeit aus `at` (Zeitpunkt, an dem der Briefkasten den Befehl annahm), nicht mehr den Moment, in dem HealthLog geöffnet wird. Vorher landete „40 g Protein“ von 12:30 bei 19:00, nach Mitternacht sogar am falschen Tag.

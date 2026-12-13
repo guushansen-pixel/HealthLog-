@@ -308,6 +308,8 @@ final class OuraClient {
             if (o.has("error")) return r;
             JSONObject h = new JSONObject(fetch(c, start, end, HEART));
             if (!h.has("error")) for (String ep : HEART) if (h.has(ep)) o.put(ep, h.get(ep));
+            JSONArray hg = h.optJSONArray("gaps");
+            if (hg != null) { JSONArray g = o.optJSONArray("gaps"); if (g == null) o.put("gaps", g = new JSONArray()); for (int i = 0; i < hg.length(); i++) g.put(hg.get(i)); }
             return o.toString();
         } catch (Exception e) { return r; }   // Herz-Werte sind Zugabe, nie ein Grund zum Abbruch
     }
@@ -315,18 +317,38 @@ final class OuraClient {
     /**
      * Seit v2.5 (Tagesform in Morgenblatt): kompakte Werte der letzten 15 Naechte
      * {at, days:{JJJJ-MM-TT:{readiness, schlafscore, schlaf_h, hrv, ruhepuls, temp_abw,
-     * bett_start, aufwachen}}} oder {error}. Frisch von Oura, 10 Minuten zwischengespeichert.
+     * bett_start, aufwachen}}} oder {error}.
+     *
+     * Seit 2.14: antwortet sofort aus dem Speicher (das Feld "at" zeigt das Alter) und frischt
+     * im Hintergrund auf, wenn der Stand aelter als 10 Minuten ist. Nur beim allerersten Aufruf
+     * ohne Speicher wird gewartet. Vorher hing der Aufrufer (Morgenblatt) bei schlechtem Netz bis
+     * zu mehreren Minuten im Provider. OuraBg frischt morgens zusaetzlich auf.
      */
-    static synchronized String morning(Context c) {
+    static String morning(Context c) {
+        final Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
+        SharedPreferences mp = app.getSharedPreferences("oura_morning", Context.MODE_PRIVATE);
+        String cached = mp.getString("json", null);
+        if (cached == null) return morningFetch(app);
+        if (System.currentTimeMillis() - mp.getLong("at", 0) >= 10L * 60 * 1000 && morningBusy.compareAndSet(false, true)) {
+            new Thread(() -> {
+                try { morningFetch(app); } catch (Exception e) { Log.w(TAG, "morning bg", e); } finally { morningBusy.set(false); }
+            }, "OuraMorning").start();
+        }
+        return cached;
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean morningBusy = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /** Frisch von Oura holen und speichern; bei Fehler der alte Stand oder {error}. */
+    static synchronized String morningFetch(Context c) {
         SharedPreferences mp = c.getSharedPreferences("oura_morning", Context.MODE_PRIVATE);
         long now = System.currentTimeMillis();
         String cached = mp.getString("json", null);
-        if (cached != null && now - mp.getLong("at", 0) < 10L * 60 * 1000) return cached;
         try {
             java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT);
             String end = f.format(new java.util.Date(now + 24L * 3600 * 1000)), start = f.format(new java.util.Date(now - 15L * 24 * 3600 * 1000));
             JSONObject raw = new JSONObject(fetch(c, start, end, new String[] { "sleep", "daily_sleep", "daily_readiness" }));
-            if (raw.has("error")) return raw.toString();
+            if (raw.has("error")) return cached != null ? cached : raw.toString();
             JSONObject days = new JSONObject();
             JSONArray sl = raw.optJSONArray("sleep");
             java.util.Map<String, JSONObject> main = new java.util.HashMap<>();
@@ -371,6 +393,7 @@ final class OuraClient {
         try {
             lastGetErr = ""; lastPostErr = "";
             out.put("from", start).put("to", end);
+            JSONArray gaps = new JSONArray();   // seit 2.14: Endpunkte, die nicht (ganz) kamen, etwa daily_stress: HTTP 429
             for (String ep : eps) {
                 JSONArray all = new JSONArray();
                 String next = null;
@@ -383,7 +406,8 @@ final class OuraClient {
                     if (res == null) {
                         if (st[0] == 401) return new JSONObject().put("error", "anmelden").put("detail", ep + ": " + lastGetErr + (lastPostErr.isEmpty() ? "" : "; Erneuern: " + lastPostErr)).toString();
                         if (st[0] == -1) return new JSONObject().put("error", "offline").toString();
-                        break;   // einzelner Endpunkt fehlt (z. B. ohne Abo) - der Rest zaehlt
+                        gaps.put(ep + ": " + (lastGetErr.isEmpty() ? "HTTP " + st[0] : lastGetErr) + (pages > 0 ? " (nach " + pages + " Seiten)" : ""));
+                        break;   // einzelner Endpunkt fehlt (z. B. ohne Abo) - der Rest zaehlt, die Luecke wird gemeldet
                     }
                     JSONObject j = new JSONObject(res);
                     JSONArray d = j.optJSONArray("data");
@@ -393,6 +417,7 @@ final class OuraClient {
                 } while (next != null && !next.isEmpty() && pages < 40);
                 out.put(ep, all);
             }
+            if (gaps.length() > 0) out.put("gaps", gaps);
             return out.toString();
         } catch (Exception e) {
             Log.w(TAG, "Abruf", e);

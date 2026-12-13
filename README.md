@@ -9,7 +9,8 @@ Die App hat (bis auf den Oura-Abruf seit 1.6) kein Netzwerk und keinen Zugriff a
 immer: in der App tippen → "Für Health-OS kopieren" → im Health-OS-Chat
 einfügen.
 
-APK: [dist/healthlog-1.0.apk](dist/healthlog-1.0.apk)
+APK: unter [Releases](https://github.com/guushansen-pixel/HealthLog-/releases) (signiert, je Version eine).
+`build.ps1 -Release` legt sie lokal in `dist/`; der Ordner ist nicht im Repo.
 
 ## Felder
 
