@@ -2247,7 +2247,7 @@ VIEWS.home = () => {
   let h = '';
   if (!saveOk) h += '<div class="card small bad">Speichern ist fehlgeschlagen. Bitte in den Einstellungen ein Backup als Text kopieren.</div>';
   if (window.HL_TEST) h += '<div class="card small" id="selftest">Selbsttest: ' + HL_TEST.ok + ' OK, ' + HL_TEST.fail + ' Fehler</div>';
-  if (cur === today()) h += rtHomeCard();
+  if (cur === today()) h += jzHomeCard() + rtHomeCard();
   h += ouraHomeCard();
   h += scHomeCard();
   h += fcHomeCard();
@@ -2552,6 +2552,95 @@ function rtHomeCard() {
     return '<button class="grow" data-a="rtopen" data-v="' + esc(r.id) + '">' + esc(r.icon + ' ' + r.name) + ' <span class="muted small">' + d + '/' + s.length + '</span></button>';
   }).join('') + '</div></div>';
 }
+
+// ---------------------------------------------------------------- Jetzt zählt (seit 2.11)
+// Zwei Ebenen. Meta: grosse Hebel der Woche, nur wenn Daniel hinterherhaengt (Rangfolge nach dem
+// Wochencheck-Skill: Schlaf > Ballaststoffe/ApoB > 4x4 > Kraft > Lesen). Mikro: "Ich habe gerade X min"
+// -> die 3 besten Dinge, die in die Zeit passen (Wirkung, Faelligkeit, Tageszeit, Energie, Ort).
+const KJ = 'healthlog.jetzt.v1';
+db.jz = load(KJ, { day: '', done: [], gone: [], skip: {}, min: 0, energie: 1, ort: 'haus' });
+function jzSave() { store(KJ, db.jz); }
+function jzToday() { if (db.jz.day !== today()) { db.jz.day = today(); db.jz.done = []; db.jz.gone = []; db.jz.min = 0; jzSave(); } return db.jz; }
+/** Kontext fuer beide Ebenen. Rein, wenn alle Teile uebergeben werden (Selbsttest). */
+function jzCtx(o) {
+  o = o || {};
+  const T = o.date || today(), h = o.hour != null ? o.hour : fcHour(), d = o.day || db.days[T] || emptyDay(T), y = o.yday || db.days[addDays(T, -1)] || {};
+  const od = o.oura || (db.oura ? db.oura.days : {}), mo = wkMonday(T), s = o.week || wkStats(mo);
+  const late = [0, 1].map(i => { const n = od[addDays(T, -i)]; if (!n || !n.bett_start) return null; const e = addDays(T, -i - 1); return spMin(n.bett_start, true) > spMin(SP_BETT[wd(e)], true) + SP_TOL_BETT; });
+  return { T, h, wd: wd(T), d, stress: isSet(d.stress_n) ? +d.stress_n : null, elb: isSet(d.ellbogen_n) ? +d.ellbogen_n : isSet(y.ellbogen_n) ? +y.ellbogen_n : null,
+    kraft: s.kraft, vier: s.vier, floh: d.flohsamen === true, spaet2: late[0] === true && late[1] === true, spaet1: late[0] === true,
+    trainHeute: !!d.training_typ && d.training_typ !== 'Ruhetag', inbox: o.inbox || inboxFor(T), inst: o.inst !== undefined ? o.inst : rtInstalled() };
+}
+// Meta: [id, Text, Warum, Minuten, App, Prio] nur wenn faellig.
+function jzMeta(c, st) {
+  st = st || { done: [], gone: [], skip: {} };
+  const L = [], left = (7 - (c.wd === 0 ? 7 : c.wd));   // Tage nach heute bis Sonntag
+  if (c.spaet2) L.push(['bett', 'Heute bis 23:30 ins Bett', 'Zwei Abende in Folge später als dein Schlafplan. Schlafdauer ist dein größter Hebel (Arbeitsnächte Ø 5,6 h).', 0, null, 100]);
+  else if (c.spaet1 && c.h >= 18) L.push(['bett', 'Heute bis 23:30 ins Bett', 'Gestern später als dein Schlafplan.', 0, null, 90]);
+  if (!c.floh && c.h >= 9) L.push(['floh', 'Flohsamen: gehäufter Esslöffel in Skyr oder Hafer', 'Dein Hebel für ApoB 112 / LDL 144 (Befund 11.09.).', 2, null, c.h >= 18 ? 65 : 80]);
+  const sportOk = !(c.wd === 0 && c.h >= 19);   // Sonntagabend: nichts Anstrengendes mehr anmahnen
+  if (sportOk && !c.vier && c.wd !== 1 && c.wd !== 2 && c.wd !== 3) L.push(['vier', c.wd === 0 ? '4x4 heute – sonst fällt es diese Woche aus' : '4x4 diese Woche noch offen', 'Deine wichtigste Ausdauer-Einheit, einmal pro Woche.', 35, 'com.daniel.gymcoach', c.wd === 0 ? 85 : 78]);
+  if (sportOk && c.kraft < 2 && (2 - c.kraft) >= left) L.push(['kraft', 'Krafttraining: ' + c.kraft + '/2 diese Woche', left === 0 ? 'Heute ist die letzte Gelegenheit diese Woche.' : 'Nur noch ' + left + ' Tag' + (left === 1 ? '' : 'e') + ' übrig.', 60, 'com.daniel.gymcoach', 60]);
+  if (c.h >= 19) L.push(['kindle', '15 min Kindle statt Handy vor dem Schlafen', 'Bei dir der einzige klar belegte Schlafhebel (Tiefschlaf 20 → 33 min, Sept).', 15, null, 75]);
+  return L.filter(x => st.gone.indexOf(x[0]) < 0)
+    .map(x => ({ id: x[0], text: x[1], why: x[2], min: x[3], app: x[4], prio: x[5] - ((st.skip[x[0]] || 0) >= 3 ? 30 : 0), done: st.done.indexOf(x[0]) >= 0 }))
+    .sort((a, b) => (a.done - b.done) || (b.prio - a.prio)).slice(0, 3);
+}
+// Mikro-Katalog. e = Mindest-Energie (0 platt, 1 normal, 2 fit), o = Orte, spaet = auch nach 20 Uhr ok.
+const JZ_CAT = [
+  { id: 'reso', t: 'Resonanzatmung', app: 'com.daniel.breathewell', min: 5, e: 0, o: ['haus', 'unterwegs', 'gym'], spaet: true, base: 40, plus: c => (c.stress >= 4 ? 40 : 0) + (c.h >= 20 ? 15 : 0), why: c => c.stress >= 4 ? 'Stress heute ' + c.stress + ' – senkt den Puls in Minuten.' : 'Beruhigt, gut zwischendurch.' },
+  { id: 'sorge', t: 'Sorgenzeit', app: 'com.daniel.sorgenkompass', min: 10, e: 0, o: ['haus', 'unterwegs'], spaet: true, base: 20, plus: c => c.stress >= 4 ? 35 : 0, why: () => 'Gedanken raus aus dem Kopf, bevor sie in die Nacht gehen.' },
+  { id: 'licht', t: 'Lichtblick (Abend)', app: 'com.daniel.lichtblick', min: 5, e: 0, o: ['haus', 'unterwegs'], spaet: true, base: 15, plus: c => c.h >= 19 ? 30 : 0, why: () => 'Kurzer Abschluss des Tages.' },
+  { id: 'kindle', t: 'Kindle lesen, Handy weg', app: null, min: 15, e: 0, o: ['haus'], spaet: true, nurAbend: true, base: 70, plus: () => 0, why: () => 'Dein belegter Schlafhebel.' },
+  { id: 'reha', t: 'Ellbogen-Reha', app: 'com.daniel.rehacoach', min: 15, e: 0, o: ['haus', 'gym'], spaet: true, base: 25, plus: c => c.elb >= 3 ? 45 : 0, why: c => c.elb >= 3 ? 'Ellbogen zuletzt ' + c.elb + '/10.' : 'Hält die Sehne belastbar.' },
+  { id: 'mobil', t: 'Beweglich in 12 Minuten', app: 'com.daniel.routinencoach', min: 12, e: 0, o: ['haus', 'gym'], spaet: false, base: 35, plus: () => 0, why: () => 'Gegen das viele Sitzen.' },
+  { id: 'gehen', t: 'Zügig gehen, draußen', app: null, min: 15, e: 0, o: ['haus', 'unterwegs'], spaet: false, base: 45, plus: c => c.h < 16 ? 10 : 0, why: () => 'Bewegung und Tageslicht, kein Umziehen nötig.' },
+  { id: 'zone2', t: 'Locker Rad oder Laufen, Puls unter 113', app: null, min: 30, e: 1, o: ['haus', 'unterwegs', 'gym'], spaet: false, base: 60, plus: () => 0, why: () => 'Deine Lücke laut Belastungs-EKG: aerobe Grundlage (PWC 130 nur 1,16 W/kg).' },
+  { id: 'vier', t: 'Norwegian 4x4', app: 'com.daniel.gymcoach', min: 35, e: 2, o: ['haus', 'gym'], spaet: false, base: 50, plus: c => c.vier ? -30 : 40, why: c => c.vier ? 'Diese Woche schon erledigt.' : 'Diese Woche noch offen.' },
+  { id: 'kraft', t: 'Krafttraining Tag A/B', app: 'com.daniel.gymcoach', min: 60, e: 1, o: ['gym'], spaet: false, base: 55, plus: c => c.kraft < 2 ? 30 : -20, why: c => 'Diese Woche ' + c.kraft + '/2.' },
+  { id: 'kraftk', t: 'Kurze freie Kraft-Session', app: 'com.daniel.gymcoach', min: 30, e: 1, o: ['gym'], spaet: false, base: 45, plus: c => c.kraft < 2 ? 25 : -20, why: c => 'Besser kurz als gar nicht (' + c.kraft + '/2 diese Woche).' },
+  { id: 'check', t: 'Morgen-Check', app: 'com.daniel.koerperlabor', min: 5, e: 0, o: ['haus'], spaet: false, nurMorgen: true, base: 25, plus: () => 0, why: () => 'HRV und Puls für die Tagesform.' },
+  { id: 'seh', t: 'Augentraining', app: 'com.daniel.sehkraft', min: 10, e: 0, o: ['haus', 'unterwegs'], spaet: true, base: 15, plus: () => 0, why: () => 'Nahsicht, kurz und ohne Anstrengung.' },
+  { id: 'zirkus', t: 'Merkpalast oder Logik', app: 'com.daniel.zirkus', min: 10, e: 0, o: ['haus', 'unterwegs'], spaet: true, base: 12, plus: () => 0, why: () => 'Kopf statt Handy-Scrollen.' },
+  { id: 'fundus', t: 'Fundus-Zufallsrunde', app: 'com.daniel.fundus', min: 5, e: 0, o: ['haus', 'unterwegs'], spaet: true, base: 10, plus: () => 0, why: () => 'Altes Wissen auffrischen.' },
+];
+const JZ_DAILY = ['com.daniel.breathewell', 'com.daniel.lichtblick', 'com.daniel.rehacoach', 'com.daniel.koerperlabor', 'com.daniel.sehkraft'];
+/** Mikro: die besten 3 fuer min Minuten. Rein mit Kontext c (Selbsttest). */
+function jzMicro(c, min, energie, ort) {
+  return JZ_CAT.filter(x => x.min <= min && x.e <= energie && x.o.indexOf(ort) >= 0 && (x.spaet || c.h < 20) && (!x.nurAbend || c.h >= 19) && (!x.nurMorgen || c.h < 11) &&
+      (!x.app || !c.inst || c.inst.has(x.app)) && !((x.id === 'kraft' || x.id === 'kraftk' || x.id === 'vier') && c.trainHeute))
+    .map(x => {
+      let sc = x.base + x.plus(c) + 15 * x.min / min;
+      if (x.app && JZ_DAILY.indexOf(x.app) >= 0 && c.inbox && c.inbox[x.app] && c.inbox[x.app].text) sc -= 50;   // heute schon gemacht
+      if (energie === 0 && x.e === 0 && x.min <= 15) sc += 10;
+      return { id: x.id, text: x.t, app: x.app, min: x.min, why: x.why(c), score: sc };
+    }).sort((a, b) => b.score - a.score).slice(0, 3);
+}
+function jzHomeCard() {
+  const st = jzToday(), c = jzCtx(), meta = jzMeta(c, st);
+  let h = '<div class="card"><h2>Jetzt zählt</h2>';
+  if (meta.length) h += '<div class="muted small">Diese Woche</div>' + meta.map(m => '<div class="item"><div class="grow"' + (m.done ? ' style="opacity:.55"' : '') + '>' + (m.done ? '✓ ' : '') + esc(m.text) +
+      '<div class="muted small">' + esc(m.why) + (m.min ? ' · ' + m.min + ' min' : '') + '</div></div>' +
+      (m.done ? '' : (m.app ? '<button class="small" data-a="jzgo" data-v="' + esc(m.app) + '">Öffnen</button>' : '') + '<button class="small" data-a="jzok" data-v="' + m.id + '">✓</button><button class="small ghost" data-a="jzweg" data-v="' + m.id + '">✕</button>') + '</div>').join('');
+  else h += '<div class="small good">Die großen Hebel laufen diese Woche. ✓</div>';
+  h += '<div class="muted small" style="margin-top:10px">Ich habe gerade …</div><div class="chips">' + [5, 15, 30, 60].map(n => chip(n + ' min', st.min === n ? 'on' : '', 'jzmin', n)).join('') + '</div>';
+  if (st.min) {
+    h += '<div class="chips">' + [['platt', 0], ['normal', 1], ['fit', 2]].map(e => chip(e[0], st.energie === e[1] ? 'on' : '', 'jzen', e[1])).join('') + '</div><div class="chips">' +
+      [['zu Hause', 'haus'], ['unterwegs', 'unterwegs'], ['Gym', 'gym']].map(o => chip(o[0], st.ort === o[1] ? 'on' : '', 'jzort', o[1])).join('') + '</div>';
+    const mi = jzMicro(c, st.min, st.energie, st.ort);
+    h += mi.length ? mi.map((m, i) => '<div class="item"><div class="grow"><b>' + (i + 1) + '.</b> ' + esc(m.text) + ' <span class="muted small">' + m.min + ' min</span><div class="muted small">' + esc(m.why) + '</div></div>' +
+      (m.app ? '<button class="small" data-a="jzgo" data-v="' + esc(m.app) + '">Öffnen</button>' : '') + '</div>').join('') : '<div class="small muted">Nichts Passendes – dann ist Pause genau richtig.</div>';
+  }
+  return h + '<div class="muted small" style="margin-top:6px">Alles andere kann heute warten.</div></div>';
+}
+Object.assign(ACT, {
+  jzmin(v) { const s = jzToday(); s.min = s.min === +v ? 0 : +v; jzSave(); render(); },
+  jzen(v) { jzToday().energie = +v; jzSave(); render(); },
+  jzort(v) { jzToday().ort = v; jzSave(); render(); },
+  jzok(v) { const s = jzToday(); if (s.done.indexOf(v) < 0) s.done.push(v); s.skip[v] = 0; jzSave(); render(); },
+  jzweg(v) { const s = jzToday(); if (s.gone.indexOf(v) < 0) s.gone.push(v); s.skip[v] = (s.skip[v] || 0) + 1; jzSave(); render(); },
+  jzgo(v) { if (!rtLaunch(v)) { const el = document.querySelector('[data-a="jzgo"][data-v="' + v + '"]'); if (el) el.textContent = 'nicht installiert'; } },
+});
 VIEWS.routine = () => {
   const r = rtR(), run = rtRun(r.id), steps = rtSteps(r, run, inboxFor(today())), inst = rtInstalled();
   const n = rtNext(steps), doneN = steps.filter(s => s.state !== 'open').length;
@@ -3029,6 +3118,22 @@ function hlTests() {
       const sp = spWeek(mo, od), di = sp.days[1], fr = sp.days[4], sa = sp.days[5];
       t('Schlafplan: Bettzeiten und Wochenend-Aufstehen', sp.bettN === 5 && sp.bettOk === 4 && di.bettOk === false && fr.aufZiel === '09:00' && fr.aufOk === false && sa.aufOk === true && sp.days[0].aufZiel === null &&
         sp.montag.schlaf_h === 6.4 && Math.abs(sp.werktag.schlaf_h - 5.85) < 0.01 && /Bett im Plan 4\/5/.test(spText(sp)) && /Sa auf 09:45 \(Ziel 09:00\)/.test(spText(sp)), JSON.stringify(sp.days.map(x => [x.bettOk, x.aufOk]))); }
+    { // Jetzt zaehlt: Do 10.12.2026, zwei Abende zu spaet, 4x4 offen, Kraft 1/2
+      const od = { '2026-12-10': { bett_start: '00:20' }, '2026-12-09': { bett_start: '00:05' } };
+      const wk = { kraft: 1, vier: false }, inst = new Set(JZ_CAT.map(x => x.app).filter(Boolean));
+      const c = jzCtx({ date: '2026-12-10', hour: 20, day: { datum: '2026-12-10', mahlzeiten: [] }, yday: {}, oura: od, week: wk, inbox: {}, inst });
+      const m = jzMeta(c);
+      t('Jetzt zaehlt: Meta – Bett zuerst, max. 3, 4x4 offen', c.spaet2 === true && m.length === 3 && m[0].id === 'bett' && m.some(x => x.id === 'vier') && !m.some(x => x.id === 'kraft'), m.map(x => x.id).join());
+      const ok = jzCtx({ date: '2026-12-08', hour: 8, day: { datum: '2026-12-08', mahlzeiten: [], flohsamen: true }, yday: {}, oura: {}, week: { kraft: 2, vier: true }, inbox: {}, inst });
+      const mw = jzMeta(c, { done: ['bett'], gone: ['floh'], skip: { kindle: 3 } });
+      t('Jetzt zaehlt: nichts offen -> leer; erledigt/weg/3x weg', jzMeta(ok).length === 0 && mw[0].id !== 'bett' && mw.find(x => x.id === 'bett').done === true && !mw.some(x => x.id === 'floh'), mw.map(x => x.id + (x.done ? '+' : '')).join());
+      const s30 = jzMicro(c, 30, 2, 'haus'), a17 = jzCtx({ date: '2026-12-10', hour: 17, day: { datum: '2026-12-10', mahlzeiten: [] }, yday: {}, oura: {}, week: wk, inbox: {}, inst });
+      const d17 = jzMicro(a17, 30, 2, 'haus'), p5 = jzMicro(Object.assign({}, a17, { stress: 5 }), 5, 0, 'unterwegs');
+      t('Jetzt zaehlt: Mikro passt zu Zeit, Uhrzeit, Energie, Ort', s30.length && s30.every(x => x.min <= 30) && !s30.some(x => /4x4|Rad|gehen/i.test(x.text)) &&
+        d17.some(x => x.id === 'zone2') && p5[0].id === 'reso' && p5.every(x => x.min <= 5) && !jzMicro(a17, 60, 2, 'haus').some(x => x.id === 'kraft'),
+        [s30.map(x => x.id).join('/'), d17.map(x => x.id).join('/'), p5.map(x => x.id).join('/')].join(' | '));
+      const ni = jzMicro(Object.assign({}, a17, { inst: new Set(['com.daniel.gymcoach']) }), 15, 0, 'haus');
+      t('Jetzt zaehlt: nicht installierte Apps fehlen', ni.every(x => !x.app || x.app === 'com.daniel.gymcoach'), ni.map(x => x.id).join()); }
     { const j = dayJson({ datum: T0, mahlzeiten: [], sofa_eingenickt: true, krampf_nacht: true });
       t('Krampf/Sofa: Felder im Export, nicht Pflicht', j.sofa_eingenickt === true && j.krampf_nacht === true && !('krampf_belastung' in j) && !openItems({ datum: T0, mahlzeiten: [] }).some(x => /Krampf|Sofa/.test(x)));
       const rr = {}; for (let i = 0; i < 20; i++) { const dt = addDays(T0, -i); rr[dt] = dayRow({ datum: dt, mahlzeiten: [], stress_n: i % 2 ? 5 : 2, krampf_nacht: i % 2 === 0 ? true : undefined }, {}, 135); }

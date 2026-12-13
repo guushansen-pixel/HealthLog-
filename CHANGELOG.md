@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.11 (code 28) – 2026-12-13
+
+- **Jetzt zählt** (Karte oben auf der Startseite, `jzHomeCard`). Meta „Diese Woche“ (`jzMeta`, max. 3, nur wenn offen): Bett bis 23:30 nach späten Abenden (Oura), 4x4 ab Do, Kraft wenn 2/Woche sonst nicht mehr passt, Flohsamen, Kindle ab 19 Uhr; ✓ / ✕ pro Tag, 3× weggewischt rutscht nach unten; Sonntagabend kein Sport mehr. Mikro „Ich habe gerade 5/15/30/60 min“ + platt/normal/fit + Ort (`JZ_CAT`, `jzMicro`): 3 passende Dinge aus allen Apps nach Wirkung, Fälligkeit (Stress, Ellbogen, 4x4/Kraft offen), Tageszeit (nach 20 Uhr nichts Anstrengendes), heute schon gelieferte Apps nach unten, nicht installierte weg. Zustand in `healthlog.jetzt.v1`. Selbsttest 115/115.
+
 ## 2.10 (code 27) – 2026-12-13
 
 - **Alkohol-Menge**: bei Alkohol = ja Chips 1–5+ (`alkohol_getraenke`, nur mit `alkohol: true` im Export). **Wasser**: + 0,25 / + 0,5 / − 0,25 l (`wasser_l`). **Trainingsende**: Uhrzeit mit „Jetzt“ (`training_ende`, nicht bei Ruhetag). Alles freiwillig, nie Lücke.
