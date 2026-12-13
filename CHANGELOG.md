@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.13.1 (code 32) – 2026-12-13
+
+- **Sprachbefehle mit echter Zeit**: Ohne `date`/`zeit` im Befehl nimmt `applyCmd` jetzt Tag und Uhrzeit aus `at` (Zeitpunkt, an dem der Briefkasten den Befehl annahm), nicht mehr den Moment, in dem HealthLog geöffnet wird. Vorher landete „40 g Protein“ von 12:30 bei 19:00, nach Mitternacht sogar am falschen Tag.
+- **Backup vollständiger**: Der JSON-Export enthält jetzt auch Bildschirmzeit (`screen`), Deine Apps (`apps`) und den Wochenplan (`sim`); der Import übernimmt sie, ältere Exporte ohne diese Teile lassen den Stand unverändert. Jetzt zählt und Routinenläufe bleiben draußen (nur Tageszustand).
+- **Speicherwarnung**: `saveFail` merkt sich je Bereich, ob das letzte Speichern scheiterte (vorher nur ein Merker, der nie zurückging, und die Bildschirmzeit schluckte Fehler still). Die Startseite warnt, solange ein Bereich nicht gespeichert ist.
+- Selbsttest 120/120.
+
 ## 2.13 (code 31) – 2026-12-13
 
 - **Deine Apps** (Einstellungen → Bildschirmzeit): wann jede eigene App zuletzt benutzt wurde, Tage und Zeit in 30 Tagen, Block „Kandidaten zum Stilllegen“ (≥ 30 Tage nicht geöffnet) und „Stillgelegt, noch installiert“. Native `ScreenTime.apps` liest nur `com.daniel.*` aus der Nutzungsstatistik (gleiche Freigabe wie Bildschirmzeit); HealthLog merkt sich „zuletzt“ selbst (`healthlog.apps.v1`). WOCHENBILANZ: Zeile „APPS: seit 30+ Tagen nicht geöffnet: …“. Mehr Pakete in `<queries>`. Selbsttest 117/117.
