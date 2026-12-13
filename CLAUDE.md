@@ -101,3 +101,5 @@ v2.9 (code 26, 2026-12-12): Knöpfe `sofa_eingenickt`, `krampf_nacht`, `krampf_b
 v2.10 (code 27, 2026-12-13): `alkohol_getraenke`, `wasser_l`, `training_ende` (dayJson/logText/VALUE_KEYS, ACT `alkn`/`wasser`), HABITS `training_spaet`/`alkohol_viel`/`wasser_ok`; Schlafplan-Karte in der Woche (`spWeek`, `spText`, Zielzeiten fest im Code nach Schlafplan 26.09.2026; Oura am Datum D = Nacht vor D). Selbsttest 111/111. Am Gerät ungetestet.
 
 v2.11 (code 28, 2026-12-13): **Jetzt zählt** (`jzCtx`, `jzMeta`, `JZ_CAT`, `jzMicro`, `jzHomeCard`, ACT `jzmin/jzen/jzort/jzok/jzweg/jzgo`, Speicher `healthlog.jetzt.v1`). Rangfolge der Hebel wie im Wochencheck-Skill (Schlaf > Ballaststoffe/ApoB > 4x4 > Kraft > Lesen); Zahlen in den Begründungen aus Befund 11.09. und Belastungs-EKG 15.09. Selbsttest 115/115. Am Gerät ungetestet.
+
+v2.12 (code 29, 2026-12-13): **Oura-Hintergrundabruf** (`android-src/OuraBg.java`, Receiver + BOOT_COMPLETED/MY_PACKAGE_REPLACED im Manifest aus build.ps1, Bridge `ouraBgTake`, Web `ouraBgTake()` vor `ouraSync`). Weckzeiten 06:30/08:30/10:30, ungenau (Doze kann verschieben). Am Gerät ungetestet.

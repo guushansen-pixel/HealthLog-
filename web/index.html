@@ -770,6 +770,19 @@ window.hlOuraDone = (kind, ok, err) => {
   else { const n = ouraMerge(db.oura.days, j); db.oura.last = Date.now(); db.oura.err = ''; ouraMsg = n ? 'Oura: ' + n + ' Tage aktualisiert.' : 'Oura: nichts Neues.'; }
   saveOura(); rerender();
 };
+/** Seit 2.12: im Hintergrund geholte Oura-Daten einmischen (OuraBg.java, morgens 06:30/08:30/10:30). Gibt true bei neuen Tagen. */
+function ouraBgTake() {
+  let s = '';
+  try { s = window.HL_FAKE_OURA_BG != null ? window.HL_FAKE_OURA_BG : (NATIVE && NATIVE.ouraBgTake ? NATIVE.ouraBgTake() : ''); window.HL_FAKE_OURA_BG = null; } catch (e) { return false; }
+  if (!s) return false;
+  let j = null; try { j = JSON.parse(s); } catch (e) { return false; }
+  if (!j || !j.data || j.data.error) return false;
+  const n = ouraMerge(db.oura.days, j.data);
+  if (j.at > (db.oura.last || 0)) db.oura.last = j.at;
+  db.oura.bgAt = j.at; db.oura.err = '';
+  saveOura();
+  return n > 0;
+}
 // ---------------------------------------------------------------- Bildschirmzeit (seit v2.8)
 // android-src/ScreenTime.java liest nur Bildschirm an/aus (keine App-Namen). Je Tag D:
 // tag_min, abend_min (D 21 Uhr bis D+1 3 Uhr = Abend vor der Nacht nach D), spaet_min (ab 23 Uhr),
@@ -873,7 +886,7 @@ function ouraSettingsCard() {
   if (!s) return '';
   let h = '<div class="card"><h2>Oura</h2>';
   if (s.connected) h += '<div class="small"><span class="good">✓ Verbunden.</span> HealthLog holt die Werte beim Öffnen, höchstens alle 2 Stunden.</div>' +
-    '<div class="muted small">' + Object.keys(db.oura.days).length + ' Tage gespeichert' + (db.oura.last ? ' · zuletzt ' + fmtWhen(db.oura.last) : '') + (db.oura.err ? ' · <span class="bad">' + esc(db.oura.err) + '</span>' : '') + '</div>' +
+    '<div class="muted small">' + Object.keys(db.oura.days).length + ' Tage gespeichert' + (db.oura.last ? ' · zuletzt ' + fmtWhen(db.oura.last) : '') + (db.oura.bgAt ? ' · im Hintergrund ' + fmtWhen(db.oura.bgAt) : '') + (db.oura.err ? ' · <span class="bad">' + esc(db.oura.err) + '</span>' : '') + '</div>' +
     (s.scope ? '<div class="muted small">Freigegeben: ' + esc(s.scope) + '</div>' : '') +
     (/scope/i.test(db.oura.err || '') ? '<div class="small" style="margin-top:4px">Oura hat nicht alle Bereiche freigegeben. Tippe „Neu anmelden“ und hake auf der Oura-Seite alle Bereiche an (vor allem Tageswerte/daily).</div>' : '') +
     '<div class="row" style="margin-top:8px"><button class="grow primary" data-a="ourasync">Jetzt abrufen</button><button class="ghost" data-a="ouralogin">Neu anmelden</button><button class="ghost" data-a="ouralogout">Trennen</button></div>' +
@@ -2854,6 +2867,7 @@ document.addEventListener('visibilitychange', () => {
   if (!rtCheckReturn()) { render((location.hash || '#home').slice(1)); if (location.hash === h0) window.scrollTo(0, y); }   // neu zeichnen, Position behalten
   publishSoon();
   bkAuto(false);
+  if (ouraBgTake()) rerender();
   ouraSync(false);
   if (scSync()) rerender();
 });
@@ -3118,6 +3132,11 @@ function hlTests() {
       const sp = spWeek(mo, od), di = sp.days[1], fr = sp.days[4], sa = sp.days[5];
       t('Schlafplan: Bettzeiten und Wochenend-Aufstehen', sp.bettN === 5 && sp.bettOk === 4 && di.bettOk === false && fr.aufZiel === '09:00' && fr.aufOk === false && sa.aufOk === true && sp.days[0].aufZiel === null &&
         sp.montag.schlaf_h === 6.4 && Math.abs(sp.werktag.schlaf_h - 5.85) < 0.01 && /Bett im Plan 4\/5/.test(spText(sp)) && /Sa auf 09:45 \(Ziel 09:00\)/.test(spText(sp)), JSON.stringify(sp.days.map(x => [x.bettOk, x.aufOk]))); }
+    { const keep = JSON.stringify(db.oura), d0 = '2099-01-02';
+      window.HL_FAKE_OURA_BG = JSON.stringify({ at: 4102444800000, data: { sleep: [{ day: d0, type: 'long_sleep', total_sleep_duration: 25200, bedtime_start: d0.slice(0, 8) + '01T23:40:00+01:00', bedtime_end: d0 + 'T07:00:00+01:00' }], daily_sleep: [], daily_readiness: [] } });
+      const got = ouraBgTake(), ok = got && db.oura.days[d0] && db.oura.bgAt === 4102444800000 && db.oura.last === 4102444800000, again = ouraBgTake();
+      db.oura = JSON.parse(keep); saveOura();
+      t('Oura im Hintergrund: Daten einmischen, nur einmal', ok && again === false, String(got) + '/' + String(again)); }
     { // Jetzt zaehlt: Do 10.12.2026, zwei Abende zu spaet, 4x4 offen, Kraft 1/2
       const od = { '2026-12-10': { bett_start: '00:20' }, '2026-12-09': { bett_start: '00:05' } };
       const wk = { kraft: 1, vier: false }, inst = new Set(JZ_CAT.map(x => x.app).filter(Boolean));
@@ -3162,6 +3181,7 @@ applyCommands();
 route();
 publishSoon();
 bkAuto(false);
+ouraBgTake();
 ouraSync(false);
 if (scSync()) rerender();
 </script>

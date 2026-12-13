@@ -104,6 +104,10 @@ public class FileBridge {
         return true;
     }
 
+    /** Seit 2.12: im Hintergrund geholte Oura-Daten {at, data} oder ""; wird dabei geloescht. */
+    @android.webkit.JavascriptInterface
+    public String ouraBgTake() { return OuraBg.take(activity.getApplicationContext()); }
+
     @android.webkit.JavascriptInterface
     public String ouraTake() {
         synchronized (lock) { String s = ouraResult; ouraResult = null; return s == null ? "" : s; }
@@ -301,6 +305,7 @@ public class FileBridge {
         this.activity = activity;
         this.webView = webView;
         ai();   // Status frueh pruefen, damit der Dialog sofort weiss, ob Nano bereit ist
+        OuraBg.schedule(activity.getApplicationContext());   // Oura-Abruf morgens im Hintergrund (seit 2.12)
     }
 
     @JavascriptInterface

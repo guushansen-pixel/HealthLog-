@@ -19,8 +19,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$VersionName = '2.11',
-    [int]$VersionCode = 28,
+    [string]$VersionName = '2.12',
+    [int]$VersionCode = 29,
     [switch]$Release,
     [switch]$Install
 )
@@ -66,6 +66,8 @@ $manifest = Replace-Once $manifest '<application' @'
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- Oura-Abruf (seit v1.6): einziger Netzzugriff, nur api/cloud.ouraring.com (OuraClient.java) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Oura-Abruf morgens im Hintergrund (seit 2.12): nach Neustart neu planen (OuraBg.java) -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <queries>
         <package android:name="com.daniel.koerperlabor" />
         <package android:name="com.daniel.breathewell" />
@@ -103,6 +105,14 @@ $manifest = Replace-Once $manifest '</activity>' @'
             android:exported="false"
             android:grantUriPermissions="true" />
 
+        <!-- Oura-Abruf morgens im Hintergrund (seit 2.12, OuraBg.java) -->
+        <receiver android:name=".OuraBg" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Briefkasten fuer den Tagesbericht: nur Apps mit derselben Signatur (HealthOsInbox.java) -->
         <provider
             android:name=".HealthOsInbox"
@@ -113,7 +123,7 @@ if ($manifest.IndexOf('xmlns:tools=') -lt 0) {
     $manifest = Replace-Once $manifest 'xmlns:android="http://schemas.android.com/apk/res/android"' 'xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"' 'manifest-Namespace tools'
 }
 Write-TextNoBom -Path $manifestPath -Content $manifest
-foreach ($f in 'HealthOsInbox', 'BackupHub', 'OuraClient', 'HlAi', 'MealPhoto', 'ScreenTime') {
+foreach ($f in 'HealthOsInbox', 'BackupHub', 'OuraClient', 'OuraBg', 'HlAi', 'MealPhoto', 'ScreenTime') {
     $src = [System.IO.File]::ReadAllText((Join-Path $ProjectRoot "android-src\$f.java"))
     $src = Replace-Once $src 'package __PACKAGE__;' "package $PackageId;" "package-Platzhalter in $f"
     Write-TextNoBom -Path (Join-Path $javaDir "$f.java") -Content $src
