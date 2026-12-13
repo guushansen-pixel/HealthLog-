@@ -125,9 +125,11 @@ const SEED_VORLAGEN = [
   { was: 'Quark 250 g', g: 30 }, { was: 'Whey-Shake', g: 24 }, { was: 'IsoClear', g: 22 },
   { was: 'Proteinriegel', g: 18 }, { was: '2 Eier', g: 13 }, { was: 'Brot Pute/Käse', g: 12 }];
 const DEFAULT_SETTINGS = { schema: 1, ziel: 135, vorlagen: SEED_VORLAGEN, lastExport: null };
-let saveOk = true;
+// Schluessel, deren letztes Speichern scheiterte (meist Speicher voll). Die Startseite warnt, solange einer drin ist.
+const saveFail = new Set();
 function load(k, fb) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? fb : v; } catch (e) { return fb; } }
-function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { saveOk = false; } if (typeof publishSoon === 'function' && k !== 'healthlog.metrics.v1') publishSoon(); }
+function storeRaw(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); saveFail.delete(k); return true; } catch (e) { saveFail.add(k); return false; } }
+function store(k, v) { storeRaw(k, v); if (typeof publishSoon === 'function' && k !== 'healthlog.metrics.v1') publishSoon(); }
 const db = { settings: Object.assign({}, DEFAULT_SETTINGS, load(K.set, {})), days: load(K.days, {}) };
 function saveAll() { store(K.set, db.settings); store(K.days, db.days); }
 function migrate() { if (!db.settings.schema) db.settings.schema = 1; }
@@ -789,7 +791,7 @@ function ouraBgTake() {
 // letzte (letztes Ausschalten im Abendfenster), komplett (Fenster vorbei). Test: window.HL_FAKE_SCREEN.
 const SC_K = 'healthlog.screen.v1', SC_ABEND = 45, SC_SPAET = 15;
 db.screen = load(SC_K, {});
-function saveScreen() { try { localStorage.setItem(SC_K, JSON.stringify(db.screen)); } catch (e) { /* egal */ } }
+function saveScreen() { storeRaw(SC_K, db.screen); }   // ohne publishSoon: laeuft bei jedem Sichtbarwerden
 function scGranted() { if (window.HL_FAKE_SCREEN) return true; try { return !!(NATIVE && NATIVE.screenGranted && NATIVE.screenGranted()); } catch (e) { return false; } }
 /** Rohdaten {datum: {...}} einmischen; ein komplettes Fenster wird nicht mehr ueberschrieben. Gibt die Zahl neuer/geaenderter Tage. */
 function scMerge(store, j) {
@@ -906,10 +908,13 @@ function ouraSettingsCard() {
 
 const VALUE_KEYS = { stress_n: [1, 5], energie_n: [1, 5], gewicht: [30, 250], me_time_min: [0, 600], ellbogen_n: [0, 10], padel_min: [0, 300], alkohol_getraenke: [1, 20], wasser_l: [0, 8] };
 /** Einen Befehl auf die Tage anwenden; liefert true, wenn sich etwas geaendert hat. Rein (Selbsttest). */
+// Ohne date/zeit im Befehl zaehlt der Moment, in dem der Briefkasten ihn annahm (at, ms), nicht das Oeffnen der App.
 function applyCmd(days, c) {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(c.date || '') ? c.date : today();
+  const at = +c.at > 0 && +c.at <= Date.now() + 60e3 ? new Date(+c.at) : null;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(c.date || '') ? c.date : at ? dstr(at) : today();
   const d = days[date] || (days[date] = emptyDay(date));
-  if (c.cmd === 'protein' && +c.g > 0 && +c.g < 300) { d.mahlzeiten.push({ zeit: /^\d{2}:\d{2}$/.test(c.zeit || '') ? c.zeit : nowHM(), was: String(c.was || 'per Sprache').slice(0, 60), protein_g: +c.g }); return true; }
+  const hm = at ? String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0') : nowHM();
+  if (c.cmd === 'protein' && +c.g > 0 && +c.g < 300) { d.mahlzeiten.push({ zeit: /^\d{2}:\d{2}$/.test(c.zeit || '') ? c.zeit : hm, was: String(c.was || 'per Sprache').slice(0, 60), protein_g: +c.g }); return true; }
   if (c.cmd === 'flag' && FLAGS.some(f => f[0] === c.k)) { d[c.k] = !!c.v; return true; }
   if (c.cmd === 'value' && VALUE_KEYS[c.k]) { const v = +c.v, r = VALUE_KEYS[c.k]; if (!(v >= r[0] && v <= r[1])) return false; d[c.k] = v; return true; }
   if (c.cmd === 'train' && TRAINING.indexOf(c.v) >= 0) { d.training_typ = c.v; return true; }
@@ -2200,7 +2205,7 @@ function viewWoche() {
 };
 
 // ---------------------------------------------------------------- Backup
-function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps, routines: db.routines, oura: db.oura.days, forecasts: db.fc, kalter: db.kalter }); }
+function exportData() { return JSON.stringify({ app: 'healthlog', version: 1, exported: new Date().toISOString(), settings: db.settings, days: db.days, metrics: db.metrics, experiments: db.exps, routines: db.routines, oura: db.oura.days, forecasts: db.fc, kalter: db.kalter, screen: db.screen, apps: db.apps, sim: db.sim }); }
 function importText(text) {
   let d; try { d = JSON.parse(text); } catch (e) { return 'Kein gültiger Export (kein JSON).'; }
   if (!d || d.app !== 'healthlog' || !d.days || typeof d.days !== 'object' || Array.isArray(d.days)) return 'Das ist kein HealthLog-Export.';
@@ -2211,6 +2216,11 @@ function importText(text) {
   if (d.oura && typeof d.oura === 'object' && !Array.isArray(d.oura)) { db.oura.days = d.oura; saveOura(); }
   if (d.forecasts && typeof d.forecasts === 'object' && !Array.isArray(d.forecasts)) { db.fc = d.forecasts; store(FC_KF, db.fc); }
   if (d.kalter && typeof d.kalter === 'object' && Array.isArray(d.kalter.einbein)) { db.kalter = Object.assign({ einbein: [], notes: {}, stamp: null }, d.kalter); saveKa(); }
+  // Seit 2.13.1: Bildschirmzeit, Deine Apps und Wochenplan (aeltere Exporte haben sie nicht, dann bleibt der Stand)
+  const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
+  if (isObj(d.screen)) { db.screen = d.screen; saveScreen(); }
+  if (isObj(d.apps) && isObj(d.apps.last)) { db.apps = Object.assign({ since: 0, last: {}, usage: {}, at: 0 }, d.apps); apSave(); }
+  if (isObj(d.sim)) { db.sim = Object.assign({ A: {}, B: {} }, d.sim); saveSim(); }
   return null;
 }
 function exportDialog() {
@@ -2260,7 +2270,7 @@ function offenHtml(d) {
 VIEWS.home = () => {
   const d = getDay(), s = db.settings, sum = proteinSum(d), meals = d.mahlzeiten || [];
   let h = '';
-  if (!saveOk) h += '<div class="card small bad">Speichern ist fehlgeschlagen. Bitte in den Einstellungen ein Backup als Text kopieren.</div>';
+  if (saveFail.size) h += '<div class="card small bad"><b>Speichern ist fehlgeschlagen</b> (' + saveFail.size + ' Bereich' + (saveFail.size > 1 ? 'e' : '') + ', meist ist der App-Speicher voll). Neue Einträge gehen beim Schließen verloren. Bitte in den Einstellungen ein Backup speichern.</div>';
   if (window.HL_TEST) h += '<div class="card small" id="selftest">Selbsttest: ' + HL_TEST.ok + ' OK, ' + HL_TEST.fail + ' Fehler</div>';
   if (cur === today()) h += jzHomeCard() + rtHomeCard();
   h += ouraHomeCard();
@@ -2451,7 +2461,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() + scSettingsCard() +
-    '<div class="muted small">HealthLog v2.13 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.13.1 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -3021,6 +3031,11 @@ function hlTests() {
     const c = applyCmd(days, { cmd: 'value', k: 'stress_n', v: 9, date: '2026-12-03' }), d2 = applyCmd(days, { cmd: 'flag', k: 'hack', v: true, date: '2026-12-03' });
     const e2 = applyCmd(days, { cmd: 'train', v: 'Tag A', date: '2026-12-03' }), dd = days['2026-12-03'];
     t('Sprachbefehle: anwenden und pruefen', a && b && !c && !d2 && e2 && proteinSum(dd) === 40 && dd.supps_ok === true && dd.stress_n === undefined && dd.training_typ === 'Tag A' && !('hack' in dd)); }
+  { const days = {}, mid = new Date(2026, 11, 3, 12, 30).getTime(), late = new Date(2026, 11, 2, 23, 50).getTime();
+    applyCmd(days, { cmd: 'protein', g: 40, at: mid }); applyCmd(days, { cmd: 'protein', g: 30, at: late }); applyCmd(days, { cmd: 'flag', k: 'supps_ok', v: true, at: late });
+    applyCmd(days, { cmd: 'protein', g: 20, date: '2026-12-04', at: mid });
+    const m3 = (days['2026-12-03'] || {}).mahlzeiten || [], m2 = (days['2026-12-02'] || {}).mahlzeiten || [], m4 = (days['2026-12-04'] || {}).mahlzeiten || [];
+    t('Sprachbefehle: Zeit und Tag vom Empfang, nicht vom Öffnen', m3.length === 1 && m3[0].zeit === '12:30' && m2.length === 1 && m2[0].zeit === '23:50' && days['2026-12-02'].supps_ok === true && m4.length === 1 && m4[0].zeit === '12:30', JSON.stringify(days)); }
   { const r = { id: 'x', steps: ['com.daniel.koerperlabor', 'com.daniel.routinencoach', 'hl:tag'] }, run = { started: 1000, st: { 1: 'skip' } };
     const s1 = rtSteps(r, run, { 'com.daniel.koerperlabor': { at: 2000 } }), s2 = rtSteps(r, run, { 'com.daniel.koerperlabor': { at: 500 } });
     const s3 = rtSteps(r, { started: 1000, st: { 0: 'open' } }, { 'com.daniel.koerperlabor': { at: 2000 } });
@@ -3252,6 +3267,11 @@ function hlTests() {
     t('Woche: Stellschrauben nach Regeln (4x4 zwei Wochen, Bettzeit, Flohsamen)', lv.length === 3 && lv[0].k === '4x4' && lv[1].k === 'bett' && lv[2].k === 'floh', JSON.stringify(lv));
     t('Woche: Text für den Wochencheck', /^WOCHENBILANZ KW 50/.test(wkText(mo)) && wkText(mo).includes('Vorwoche: KW49'));
     db.metrics = svM; db.oura.days = svO; db.kalter = svK; db.days = svD; db.settings = Object.assign(db.settings, JSON.parse(svS)); if (!JSON.parse(svS).flohB) delete db.settings.flohB; if (!JSON.parse(svS).kaSex) delete db.settings.kaSex; if (kaRaw == null) localStorage.removeItem(KA_K); else localStorage.setItem(KA_K, kaRaw); }
+  { const ex = JSON.parse(exportData());
+    t('Backup enthält Bildschirmzeit, Deine Apps und Wochenplan', 'screen' in ex && ex.apps && ex.apps.last && ex.sim && 'A' in ex.sim); }
+  { const k = 'healthlog.selbsttest.tmp', bad = storeRaw(k, { x: 1n }), had = saveFail.has(k), good = storeRaw(k, { x: 1 }), gone = !saveFail.has(k);
+    localStorage.removeItem(k);
+    t('Speicherfehler wird gemerkt und nach Erfolg vergessen', !bad && had && good && gone); }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };

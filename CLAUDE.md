@@ -105,3 +105,5 @@ v2.11 (code 28, 2026-12-13): **Jetzt zählt** (`jzCtx`, `jzMeta`, `JZ_CAT`, `jzM
 v2.12 (code 29, 2026-12-13): **Oura-Hintergrundabruf** (`android-src/OuraBg.java`, Receiver + BOOT_COMPLETED/MY_PACKAGE_REPLACED im Manifest aus build.ps1, Bridge `ouraBgTake`, Web `ouraBgTake()` vor `ouraSync`). Weckzeiten 06:30/08:30/10:30, ungenau (Doze kann verschieben). Am Gerät ungetestet.
 
 v2.13 (code 31, 2026-12-13): **Deine Apps** (`AP_LIST`, `apMerge`, `apSync`, `apRows`, `VIEWS.apps`, `apWeekLine`; native `ScreenTime.apps` + Bridge `appUsage`, nur com.daniel.*). Daniel hat der Ausweitung der Nutzungsdaten auf seine eigenen Apps zugestimmt (2026-12-13); fremde Apps bleiben tabu. Selbsttest 117/117.
+
+v2.13.1 (code 32, 2026-12-13): Sprachbefehle nehmen Tag/Uhrzeit aus `at` des Briefkastens (`applyCmd`), Backup mit `screen`/`apps`/`sim`, Speicherwarnung je Bereich (`saveFail`, `storeRaw`). Selbsttest 120/120. Am Gerät ungetestet.
