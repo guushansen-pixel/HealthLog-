@@ -64,6 +64,10 @@ public class FileBridge {
     @android.webkit.JavascriptInterface
     public String screenTime(int days) { return ScreenTime.json(activity, Math.max(1, Math.min(days, 30))); }
 
+    /** Seit 2.13: Nutzung der eigenen Apps (com.daniel.*), siehe ScreenTime.apps. */
+    @android.webkit.JavascriptInterface
+    public String appUsage(int days) { return ScreenTime.apps(activity, Math.max(1, Math.min(days, 60))); }
+
     // ---- Oura (seit v1.6): einziger Netzzugriff, siehe OuraClient.java ------
     private String ouraResult = null;
     private volatile boolean ouraBusy = false;

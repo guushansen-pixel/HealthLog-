@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.13 (code 31) – 2026-12-13
+
+- **Deine Apps** (Einstellungen → Bildschirmzeit): wann jede eigene App zuletzt benutzt wurde, Tage und Zeit in 30 Tagen, Block „Kandidaten zum Stilllegen“ (≥ 30 Tage nicht geöffnet) und „Stillgelegt, noch installiert“. Native `ScreenTime.apps` liest nur `com.daniel.*` aus der Nutzungsstatistik (gleiche Freigabe wie Bildschirmzeit); HealthLog merkt sich „zuletzt“ selbst (`healthlog.apps.v1`). WOCHENBILANZ: Zeile „APPS: seit 30+ Tagen nicht geöffnet: …“. Mehr Pakete in `<queries>`. Selbsttest 117/117.
+
 ## 2.12.1 (code 30) – 2026-12-13
 
 - OuraBg protokolliert Start, Ergebnis und Übernahme (logcat-Tag `OuraBg`), weil der Test am Gerät ohne Spur blieb. Fußzeile zeigte noch „v2.8“.

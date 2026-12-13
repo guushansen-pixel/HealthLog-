@@ -863,7 +863,8 @@ function scSettingsCard() {
   if (!NATIVE || !NATIVE.screenGranted) return '';
   const ok = scGranted();
   return '<div class="card"><h2>Bildschirmzeit</h2><div class="small">' + (ok ? 'Freigabe erteilt ✓ ' + (scErr ? '<span class="bad">' + esc(scErr) + '</span>' : '<span class="muted">· ' + Object.keys(db.screen).length + ' Tage gespeichert</span>') :
-    'HealthLog kann messen, wie lange dein Bildschirm abends an war, und es mit deinem Schlaf vergleichen. Gelesen wird nur „Bildschirm an/aus“, keine Apps, nichts verlässt das Handy.') + '</div>' +
+    'HealthLog kann messen, wie lange dein Bildschirm abends an war, und es mit deinem Schlaf vergleichen. Gelesen wird nur „Bildschirm an/aus“ und – für „Deine Apps“ – die Nutzung deiner eigenen Apps, keine fremden; nichts verlässt das Handy.') + '</div>' +
+    (ok ? '<button class="block ghost" data-a="go" data-v="apps" style="margin-top:8px">Deine Apps: wann zuletzt benutzt</button>' : '') +
     (ok ? '' : '<button class="block primary" data-a="scgrant" style="margin-top:8px">Freigabe erteilen</button><div class="muted small" style="margin-top:6px">Öffnet „Zugriff auf Nutzungsdaten“: dort HealthLog einschalten und zurückkommen.</div>') + '</div>';
 }
 function ouraHomeCard() {
@@ -2133,6 +2134,7 @@ function wkText(mo) {
   const jw = db.kalter.progs.filter(x => x.start <= s.so && jwEnd(x) >= s.mo && (!x.closed || x.closed >= s.mo));
   if (jw.length) { L.push('', 'JÜNGER WERDEN'); jw.forEach(x => { const d = jwDef(x), from = x.start > s.mo ? x.start : s.mo, n = Array.from({ length: 7 }, (_, i) => addDays(s.mo, i)).filter(dt => dt >= from && dt <= today() && ((x.done || {})[dt] || (d.auto && rows[dt] && d.auto(rows[dt])))).length; L.push(d.name + ': ' + n + ' von ' + d.perWeek + ' ' + d.unit + (x.start > s.mo ? ' (Start ' + dLabel(x.start) + ')' : '')); }); }
   { const sp = spWeek(mo); if (sp.bettN) L.push('', spText(sp)); }
+  { apSync(); const a = apWeekLine(); if (a) L.push('', a); }
   const ex = activeExp(); if (ex) { const st = expStats(ex, rows); L.push('', 'EXPERIMENT', ex.name + ': umgesetzt ' + st.done + ' von ' + st.daysRun + ' Tagen'); }
   L.push('', 'Vorvorwoche 4x4: ' + (pp.vier ? 'ja' : 'nein') + '. Muster, Progression und Entscheidung bitte im Wochencheck.');
   return L.join('\n');
@@ -2449,7 +2451,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Alle Apps</h2><button class="block primary" data-a="go" data-v="backup">Sicherung aller Apps</button><div class="muted small" style="margin-top:6px">Stand jeder App, als Datei speichern, täglich in einen Ordner, wiederherstellen.</div></div>' +
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div></div>' +
     ouraSettingsCard() + scSettingsCard() +
-    '<div class="muted small">HealthLog v2.12.1 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.13 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -2566,6 +2568,79 @@ function rtHomeCard() {
   }).join('') + '</div></div>';
 }
 
+// ---------------------------------------------------------------- Deine Apps (seit 2.13)
+// Wann welche eigene App zuletzt benutzt wurde. Quelle: Androids Nutzungsstatistik, nur com.daniel.*
+// (ScreenTime.apps). Android haelt sie nur Wochen, darum merkt sich HealthLog "zuletzt" selbst (AP_K).
+const AP_K = 'healthlog.apps.v1', AP_STILL = 30;
+const AP_LIST = [
+  ['com.daniel.gymcoach', 'Gym-Coach'], ['com.daniel.breathewell', 'Breathe Well'], ['com.daniel.koerperlabor', 'Körper-Labor'],
+  ['com.daniel.rehacoach', 'Reha-Coach'], ['com.daniel.routinencoach', 'Routinen-Coach'], ['com.daniel.sehkraft', 'Sehkraft'],
+  ['com.daniel.lichtblick', 'Lichtblick'], ['com.daniel.sorgenkompass', 'Sorgenkompass'], ['com.daniel.klangraum', 'Klangraum'],
+  ['com.daniel.zirkus', 'Zirkus'], ['com.daniel.fundus', 'Fundus'], ['com.daniel.morgenblatt', 'Morgenblatt'],
+  ['com.daniel.einkaufsliste', 'Einkaufsliste'], ['com.daniel.streamkalender', 'Stream-Kalender'],
+  ['com.daniel.lateintrainer', 'Latein-Trainer'], ['com.daniel.vokabeltrainer', 'Vokabeltrainer'],
+  ['com.daniel.icebreath', 'Ice Breath', 'still'], ['com.daniel.merkzirkus', 'Merkzirkus', 'still'], ['com.daniel.denkzirkus', 'Denkzirkus', 'still'],
+  ['com.daniel.speedreader', 'Speedreader', 'still'], ['com.daniel.intervaltimer', 'IntervalTimer', 'still'],
+];
+db.apps = load(AP_K, { since: 0, last: {}, usage: {}, at: 0 });
+let apErr = '';
+function apSave() { store(AP_K, db.apps); }
+/** Rohdaten {paket:{last, fg_min, tage}} einmischen; "zuletzt" waechst nur. Rein bis auf den Speicher-Parameter. */
+function apMerge(st, j, now) {
+  if (!st.since) st.since = now - 30 * 864e5;   // die Abfrage deckt schon 30 Tage ab
+  for (const p in j) { const x = j[p]; if (!x || !/^com\.daniel\.[a-z0-9]+$/.test(p)) continue; if (x.last > (st.last[p] || 0)) st.last[p] = x.last; }
+  st.usage = j; st.at = now;
+  return st;
+}
+function apSync() {
+  let s = '';
+  try { s = window.HL_FAKE_APPS != null ? window.HL_FAKE_APPS : (NATIVE && NATIVE.appUsage ? NATIVE.appUsage(30) : ''); } catch (e) { s = ''; }
+  if (!s) return false;
+  let j = null; try { j = JSON.parse(s); } catch (e) { return false; }
+  if (!j || j.error) { apErr = j ? j.error : 'Fehler'; return false; }
+  apErr = ''; apMerge(db.apps, j, Date.now()); apSave(); return true;
+}
+function apInstalled() {
+  if (window.HL_FAKE_APPS_INST) return new Set(window.HL_FAKE_APPS_INST);
+  if (!NATIVE || !NATIVE.appsInstalled) return null;
+  try { return new Set(JSON.parse(NATIVE.appsInstalled(JSON.stringify(AP_LIST.map(a => a[0]))))); } catch (e) { return null; }
+}
+/** Zeilen fuer die Ansicht. Rein (Selbsttest). tage = Tage seit zuletzt (null = in der Beobachtung nie). */
+function apRows(st, inst, now) {
+  const day = 864e5;
+  return AP_LIST.filter(a => !inst || inst.has(a[0])).map(a => {
+    const last = st.last[a[0]] || 0, u = st.usage[a[0]] || {};
+    const tage = last ? Math.floor((now - last) / day) : null, beob = st.since ? Math.floor((now - st.since) / day) : 0;
+    const kand = !a[2] && (tage != null ? tage >= AP_STILL : beob >= AP_STILL);
+    return { pkg: a[0], name: a[1], still: a[2] === 'still', last, tage, nTage: u.tage || 0, fg: u.fg_min || 0, kand, beob };
+  }).sort((x, y) => (y.last || 0) - (x.last || 0));
+}
+function apWhen(r) {
+  if (!r.last) return r.beob >= 1 ? 'seit ' + r.beob + ' Tagen nicht' : 'noch keine Daten';
+  return r.tage === 0 ? 'heute' : r.tage === 1 ? 'gestern' : 'vor ' + r.tage + ' Tagen';
+}
+function apFg(m) { return m >= 60 ? deN(m / 60, 1) + ' h' : m + ' min'; }
+function apLine(r) {
+  return '<div class="item"><div class="grow">' + esc(r.name) + '<div class="muted small">30 Tage: ' + (r.nTage ? r.nTage + ' Tag' + (r.nTage === 1 ? '' : 'e') + ' · ' + apFg(r.fg) : 'nicht benutzt') + '</div></div>' +
+    '<div class="small' + (r.kand || r.still ? ' bad' : r.tage != null && r.tage <= 1 ? ' good' : '') + '">' + esc(apWhen(r)) + '</div></div>';
+}
+VIEWS.apps = () => {
+  apSync();
+  const inst = apInstalled(), rows = apRows(db.apps, inst, Date.now());
+  const akt = rows.filter(r => !r.kand && !r.still), kand = rows.filter(r => r.kand), still = rows.filter(r => r.still);
+  let h = '<div class="card"><h2>Zuletzt benutzt</h2><div class="muted small">Zuletzt im Vordergrund, laut Android. Nur deine eigenen Apps; nichts verlässt das Handy.' +
+    (apErr ? ' <span class="bad">' + esc(apErr) + '</span>' : '') + '</div>' + (akt.length ? akt.map(apLine).join('') : '<div class="small muted">Noch keine Daten.</div>') + '</div>';
+  if (kand.length) h += '<div class="card"><h2>Kandidaten zum Stilllegen</h2><div class="muted small">Seit ' + AP_STILL + ' Tagen oder länger nicht geöffnet.</div>' + kand.map(apLine).join('') + '</div>';
+  if (still.length) h += '<div class="card"><h2>Stillgelegt, noch installiert</h2><div class="muted small">Leben in anderen Apps weiter – kann deinstalliert werden, wenn die Daten umgezogen sind.</div>' + still.map(apLine).join('') + '</div>';
+  if (!inst) h += '<div class="card small muted">Welche Apps installiert sind, weiß HealthLog nur auf dem Handy.</div>';
+  view.innerHTML = h;
+};
+/** Zeile fuer die WOCHENBILANZ oder '' . */
+function apWeekLine() {
+  if (!db.apps.at) return '';
+  const k = apRows(db.apps, apInstalled(), Date.now()).filter(r => r.kand);
+  return k.length ? 'APPS: seit ' + AP_STILL + '+ Tagen nicht geöffnet: ' + k.map(r => r.name).join(', ') : '';
+}
 // ---------------------------------------------------------------- Jetzt zählt (seit 2.11)
 // Zwei Ebenen. Meta: grosse Hebel der Woche, nur wenn Daniel hinterherhaengt (Rangfolge nach dem
 // Wochencheck-Skill: Schlaf > Ballaststoffe/ApoB > 4x4 > Kraft > Lesen). Mikro: "Ich habe gerade X min"
@@ -2844,7 +2919,7 @@ Object.assign(ACT, {
 function render(name) {
   if (!VIEWS[name]) name = 'home';
   const home = name === 'home';
-  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : name === 'routine' ? 'Routine' : name === 'backup' ? 'Sicherung' : name === 'kalter' ? 'Körper-Alter' : name === 'essen' ? 'Essen' : name === 'woche' ? 'Woche' : 'Einstellungen';
+  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : name === 'routine' ? 'Routine' : name === 'apps' ? 'Deine Apps' : name === 'backup' ? 'Sicherung' : name === 'kalter' ? 'Körper-Alter' : name === 'essen' ? 'Essen' : name === 'woche' ? 'Woche' : 'Einstellungen';
   $('hl').textContent = '‹'; $('hl').onclick = home ? ACT.prev : () => history.back();
   $('hr').textContent = home && cur < today() ? '›' : ''; $('hr').onclick = home ? ACT.next : null;
   VIEWS[name]();
@@ -3137,6 +3212,12 @@ function hlTests() {
       const got = ouraBgTake(), ok = got && db.oura.days[d0] && db.oura.bgAt === 4102444800000 && db.oura.last === 4102444800000, again = ouraBgTake();
       db.oura = JSON.parse(keep); saveOura();
       t('Oura im Hintergrund: Daten einmischen, nur einmal', ok && again === false, String(got) + '/' + String(again)); }
+    { const now = Date.UTC(2026, 11, 13, 12), d = 864e5, st = { since: now - 60 * d, last: { 'com.daniel.klangraum': now - 41 * d }, usage: {}, at: 0 };
+      apMerge(st, { 'com.daniel.gymcoach': { last: now - 2 * 3600e3, fg_min: 360, tage: 14 }, 'com.daniel.klangraum': { last: now - 50 * d, fg_min: 0, tage: 0 }, 'com.whatsapp': { last: now } }, now);
+      const inst = new Set(['com.daniel.gymcoach', 'com.daniel.klangraum', 'com.daniel.zirkus', 'com.daniel.icebreath']), r = apRows(st, inst, now), by = p => r.find(x => x.pkg === p);
+      t('Deine Apps: zuletzt, Kandidaten, Stillgelegte, nur eigene', r.length === 4 && r[0].pkg === 'com.daniel.gymcoach' && by('com.daniel.gymcoach').tage === 0 && !by('com.daniel.gymcoach').kand &&
+        by('com.daniel.klangraum').tage === 41 && by('com.daniel.klangraum').kand && by('com.daniel.zirkus').kand && by('com.daniel.zirkus').last === 0 && by('com.daniel.icebreath').still && !by('com.daniel.icebreath').kand && !st.last['com.whatsapp'],
+        r.map(x => x.name + ':' + x.tage + (x.kand ? 'K' : '')).join()); }
     { // Jetzt zaehlt: Do 10.12.2026, zwei Abende zu spaet, 4x4 offen, Kraft 1/2
       const od = { '2026-12-10': { bett_start: '00:20' }, '2026-12-09': { bett_start: '00:05' } };
       const wk = { kraft: 1, vier: false }, inst = new Set(JZ_CAT.map(x => x.app).filter(Boolean));

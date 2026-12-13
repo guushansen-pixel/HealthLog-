@@ -19,8 +19,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$VersionName = '2.12.1',
-    [int]$VersionCode = 30,
+    [string]$VersionName = '2.13',
+    [int]$VersionCode = 31,
     [switch]$Release,
     [switch]$Install
 )
@@ -80,6 +80,16 @@ $manifest = Replace-Once $manifest '<application' @'
         <package android:name="com.daniel.klangraum" />
         <package android:name="com.daniel.zirkus" />
         <package android:name="com.daniel.fundus" />
+        <package android:name="com.daniel.morgenblatt" />
+        <package android:name="com.daniel.einkaufsliste" />
+        <package android:name="com.daniel.streamkalender" />
+        <package android:name="com.daniel.icebreath" />
+        <package android:name="com.daniel.merkzirkus" />
+        <package android:name="com.daniel.denkzirkus" />
+        <package android:name="com.daniel.speedreader" />
+        <package android:name="com.daniel.intervaltimer" />
+        <package android:name="com.daniel.lateintrainer" />
+        <package android:name="com.daniel.vokabeltrainer" />
         <package android:name="com.anthropic.claude" />
     </queries>
 

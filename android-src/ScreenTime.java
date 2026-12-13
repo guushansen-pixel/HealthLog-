@@ -109,6 +109,42 @@ public final class ScreenTime {
         }
     }
 
+    /**
+     * Seit 2.13 ("Deine Apps"): nur Daniels eigene Apps (com.daniel.*), keine fremden.
+     * JSON {paket: {last, fg_min, tage}} ueber die letzten days Tage: zuletzt im Vordergrund (ms),
+     * Minuten im Vordergrund, Zahl der Tage mit Nutzung. Oder {"error": "..."}.
+     */
+    public static String apps(Context c, int days) {
+        try {
+            if (!granted(c)) return "{\"error\":\"keine Freigabe\"}";
+            UsageStatsManager um = (UsageStatsManager) c.getSystemService(Context.USAGE_STATS_SERVICE);
+            long now = System.currentTimeMillis(), from = now - days * 24L * 3600_000L;
+            JSONObject out = new JSONObject();
+            java.util.Map<String, java.util.Set<String>> tage = new java.util.HashMap<>();
+            List<android.app.usage.UsageStats> daily = um.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, from, now);
+            Calendar k = Calendar.getInstance();
+            for (android.app.usage.UsageStats s : daily) {
+                String p = s.getPackageName();
+                if (p == null || !p.matches("com\\.daniel\\.[a-z0-9]+")) continue;
+                JSONObject o = out.optJSONObject(p);
+                if (o == null) { o = new JSONObject().put("last", 0L).put("fg_min", 0L); out.put(p, o); }
+                if (s.getLastTimeUsed() > o.getLong("last") && s.getTotalTimeInForeground() > 0) o.put("last", s.getLastTimeUsed());
+                o.put("fg_min", o.getLong("fg_min") + Math.round(s.getTotalTimeInForeground() / 60000.0));
+                if (s.getTotalTimeInForeground() >= 30_000L) {   // mind. 30 s am Tag zaehlt als Nutzung
+                    k.setTimeInMillis(s.getLastTimeUsed());
+                    String d = String.format(Locale.ROOT, "%04d-%02d-%02d", k.get(Calendar.YEAR), k.get(Calendar.MONTH) + 1, k.get(Calendar.DAY_OF_MONTH));
+                    java.util.Set<String> set = tage.get(p); if (set == null) { set = new java.util.HashSet<>(); tage.put(p, set); }
+                    set.add(d);
+                }
+            }
+            java.util.Iterator<String> it = out.keys();
+            while (it.hasNext()) { String p = it.next(); java.util.Set<String> set = tage.get(p); out.getJSONObject(p).put("tage", set == null ? 0 : set.size()); }
+            return out.toString();
+        } catch (Exception ex) {
+            try { return new JSONObject().put("error", String.valueOf(ex)).toString(); } catch (Exception ignored) { return "{\"error\":\"?\"}"; }
+        }
+    }
+
     private static long overlap(List<long[]> on, long a, long b) {
         long sum = 0;
         for (long[] iv : on) { long x = Math.max(a, iv[0]), y = Math.min(b, iv[1]); if (y > x) sum += y - x; }
