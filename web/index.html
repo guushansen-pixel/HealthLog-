@@ -812,7 +812,7 @@ function ouraStatus() {
 function ouraSync(force) {
   const s = ouraStatus();
   if (!s || !s.connected || ouraBusy) return;
-  if (!force && Date.now() - (db.oura.last || 0) < 2 * 3600e3) return;
+  if (!force && Date.now() - (db.oura.last || 0) < ((db.oura.tief || 0) >= 1 ? 2 * 3600e3 : 15 * 60e3)) return;   // 2.17: Nachholen der Kurven wartet nur 15 min
   // 2.17: einmal 120 Tage neu holen, damit Nachtkurven und Trainings (Oura tief) auch rückwirkend da sind
   const start = Object.keys(db.oura.days).length >= 30 && (db.oura.tief || 0) >= 1 ? addDays(today(), -8) : addDays(today(), -120), end = addDays(today(), 1);
   if (window.HL_FAKE_OURA) { ouraBusy = true; setTimeout(() => { window.hlOuraDone('fetch', true, ''); }, 50); return; }
