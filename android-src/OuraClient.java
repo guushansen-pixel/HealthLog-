@@ -49,7 +49,7 @@ final class OuraClient {
     // Nur auf Wunsch angefragt ("Herz-Daten freischalten"); fehlt die Freigabe, laeuft alles andere wie bisher.
     private static final String SCOPES_HEART = SCOPES + " heart_health";
     static final String[] HEART = { "daily_cardiovascular_age", "vO2_max" };
-    static final String[] ENDPOINTS = { "sleep", "daily_sleep", "daily_readiness", "daily_activity", "daily_spo2", "daily_stress" };
+    static final String[] ENDPOINTS = { "sleep", "daily_sleep", "daily_readiness", "daily_activity", "daily_spo2", "daily_stress", "workout" };   // workout seit 2.17 (Oura tief)
     private static volatile ServerSocket server;
 
     private OuraClient() { }

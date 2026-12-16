@@ -60,8 +60,9 @@ HealthLog-App"): nicht ändern, ohne den Skill nachzuziehen.
 - `healthlog.days.v1`: Objekt Datum → Tag (Felder wie oben, dazu `datum`)
 - `healthlog.labor.v1` (seit 2.15): `werte` [{datum, k, v, name?, unit?}], k aus `LAB_KEYS` oder `x:<name>` für eigene Werte
 - `healthlog.hc.v1` (seit 2.15): `days` Datum → {schritte, gewicht, fett_pct, ruhepuls, rr_sys, rr_dia, training [{typ, titel, start, ende, min, app}]}, `at`, `gaps`
+- `healthlog.ouratief.v1` (seit 2.17): Datum → {s: Kurvenbeginn HH:MM, hr: [30-min-Mittel Puls], hrv: [30-min-Mittel HRV]} der Hauptnacht, 150 Tage; nicht im Backup (holt Oura neu). In `healthlog.oura.v1` je Tag neu: `nadir_h`, `nadir_zeit`, `hrv_anstieg`, `akt_hoch_min`, `akt_mittel_min`, `wo_min`, `wo_hart_min`, `wo_art`; `tief: 1` nach dem einmaligen 120-Tage-Nachholen
 - `healthlog.settings.v1`: `ziel` (Protein-Untergrenze), `vorlagen`
-  [{was, g}], `lastExport`, `schema`
+  [{was, g}], `lastExport`, `schema`, `schlafBedarf` (seit 2.17, Standard 7,5 h)
 
 Die Protein-Vorlagen im Seed sind eine Kopie aus dem Analyzer
 (`einstellungen/protein`, Stand 14.11.2026) und greifen nur beim ersten
