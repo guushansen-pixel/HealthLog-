@@ -704,7 +704,12 @@ function ouraDays(raw) {
     put(d, 'hrv', main.average_hrv); put(d, 'ruhepuls', main.lowest_heart_rate); if (main.average_breath) put(d, 'atemfrequenz', r1(main.average_breath));
     if (parts.length > 1) put(d, 'teile', parts.length);
     const hr = (main.heart_rate && main.heart_rate.items) || [], ok = hr.map((v, i) => [v, i]).filter(x => x[0] != null);
-    if (ok.length > 10) { const mn = Math.min(...ok.map(x => x[0])); put(d, 'nadir_anteil', r2(ok.find(x => x[0] === mn)[1] / hr.length)); }
+    if (ok.length > 10) { const mn = Math.min(...ok.map(x => x[0])), ix = ok.find(x => x[0] === mn)[1], iv = main.heart_rate.interval || 300, t0h = hmLocal(main.heart_rate.timestamp);
+      put(d, 'nadir_anteil', r2(ix / hr.length));
+      // 2.17 (Oura tief): Zeitpunkt des Puls-Tiefpunkts, Stunden nach dem Zubettgehen (Kurvenbeginn)
+      put(d, 'nadir_h', r2(ix * iv / 3600)); if (t0h) put(d, 'nadir_zeit', hmAdd(t0h, ix * iv / 60)); }
+    const hv = (main.hrv && main.hrv.items) || [], h1 = hv.slice(0, Math.floor(hv.length / 2)).filter(v => v > 0), h2 = hv.slice(Math.floor(hv.length / 2)).filter(v => v > 0);
+    if (h1.length >= 6 && h2.length >= 6) put(d, 'hrv_anstieg', Math.round(mean(h2) - mean(h1)));
   }
   for (const x of raw.daily_readiness || []) { put(x.day, 'readiness', x.score); if (x.temperature_deviation != null) put(x.day, 'temp_abw', r2(x.temperature_deviation)); }
   for (const x of raw.daily_sleep || []) put(x.day, 'schlafscore', x.score);
@@ -714,7 +719,13 @@ function ouraDays(raw) {
   }
   for (const x of raw.daily_cardiovascular_age || []) if (x && x.day && x.vascular_age > 0) put(x.day, 'gefaessalter', x.vascular_age);
   for (const x of raw.vO2_max || []) if (x && x.day && x.vo2_max > 0) put(x.day, 'vo2max', r1(x.vo2_max));
-  for (const x of raw.daily_activity || []) { put(x.day, 'schritte', x.steps); put(x.day, 'kcal_aktiv', x.active_calories); }
+  for (const x of raw.daily_activity || []) { put(x.day, 'schritte', x.steps); put(x.day, 'kcal_aktiv', x.active_calories);
+    if (x.high_activity_time != null) put(x.day, 'akt_hoch_min', Math.round(x.high_activity_time / 60)); if (x.medium_activity_time != null) put(x.day, 'akt_mittel_min', Math.round(x.medium_activity_time / 60)); }
+  // 2.17: Trainings aus Oura (Endpunkt workout) je Tag zusammengefasst
+  const wo = {};
+  for (const x of raw.workout || []) { if (!x || !x.day) continue; const m = Math.round((Date.parse(x.end_datetime) - Date.parse(x.start_datetime)) / 60000); if (!(m > 0)) continue;
+    const w = wo[x.day] = wo[x.day] || { min: 0, hart: 0, art: [] }; w.min += m; if (x.intensity === 'hard') w.hart += m; const a = x.label || x.activity; if (a && w.art.indexOf(a) < 0) w.art.push(a); }
+  for (const d in wo) { put(d, 'wo_min', wo[d].min); put(d, 'wo_hart_min', wo[d].hart); if (wo[d].art.length) put(d, 'wo_art', wo[d].art.join(', ')); }
   for (const x of raw.daily_stress || []) { if (x.stress_high != null) put(x.day, 'stress_hoch_min', Math.round(x.stress_high / 60)); if (x.recovery_high != null) put(x.day, 'erholung_hoch_min', Math.round(x.recovery_high / 60)); }
   return out;
 }
@@ -801,8 +812,9 @@ function ouraStatus() {
 function ouraSync(force) {
   const s = ouraStatus();
   if (!s || !s.connected || ouraBusy) return;
-  if (!force && Date.now() - (db.oura.last || 0) < 2 * 3600e3) return;
-  const start = Object.keys(db.oura.days).length >= 30 ? addDays(today(), -8) : addDays(today(), -120), end = addDays(today(), 1);
+  if (!force && Date.now() - (db.oura.last || 0) < ((db.oura.tief || 0) >= 1 ? 2 * 3600e3 : 15 * 60e3)) return;   // 2.17: Nachholen der Kurven wartet nur 15 min
+  // 2.17: einmal 120 Tage neu holen, damit Nachtkurven und Trainings (Oura tief) auch rückwirkend da sind
+  const start = Object.keys(db.oura.days).length >= 30 && (db.oura.tief || 0) >= 1 ? addDays(today(), -8) : addDays(today(), -120), end = addDays(today(), 1);
   if (window.HL_FAKE_OURA) { ouraBusy = true; setTimeout(() => { window.hlOuraDone('fetch', true, ''); }, 50); return; }
   ouraBusy = !!NATIVE.ouraFetch(start, end);
   if (ouraBusy) { ouraMsg = 'Hole Oura-Daten …'; rerender(); }
@@ -818,6 +830,7 @@ window.hlOuraDone = (kind, ok, err) => {
   if (!j || j.error) { db.oura.err = !j ? 'Fehler' : j.error === 'anmelden' ? 'Bitte neu bei Oura anmelden' + (j.detail ? ' (' + j.detail + ')' : '') : j.error === 'offline' ? 'Kein Netz' : j.error; ouraMsg = ''; }
   else {
     const n = ouraMerge(db.oura.days, j), g = ouraGaps(j.gaps);
+    ktMerge(ouraCurves(j)); if (j.from && j.from <= addDays(today(), -100) && !g.list.some(x => /^sleep:/.test(x))) db.oura.tief = 1;
     db.oura.last = g.retry ? Date.now() - 2 * 3600e3 + 15 * 60e3 : Date.now();   // voruebergehende Luecke: in 15 min nochmal
     db.oura.err = ''; db.oura.gaps = g.list; db.oura.gapsAt = Date.now();
     ouraMsg = (n ? 'Oura: ' + n + ' Tage aktualisiert.' : 'Oura: nichts Neues.') + (g.list.length ? ' Unvollständig: ' + g.text : '');
@@ -827,7 +840,7 @@ window.hlOuraDone = (kind, ok, err) => {
 /** Seit 2.14: Endpunkte, die beim Abruf fehlten (OuraClient meldet sie als gaps). retry: voruebergehend (429/5xx/Zeitueberschreitung). */
 function ouraGaps(gaps) {
   const list = Array.isArray(gaps) ? gaps.map(String).slice(0, 12) : [];
-  const NAMES = { sleep: 'Schlafphasen', daily_sleep: 'Schlafscore', daily_readiness: 'Readiness', daily_activity: 'Aktivität', daily_spo2: 'SpO₂', daily_stress: 'Stress', daily_cardiovascular_age: 'Gefäßalter', vO2_max: 'VO₂max' };
+  const NAMES = { sleep: 'Schlafphasen', daily_sleep: 'Schlafscore', daily_readiness: 'Readiness', daily_activity: 'Aktivität', daily_spo2: 'SpO₂', daily_stress: 'Stress', daily_cardiovascular_age: 'Gefäßalter', vO2_max: 'VO₂max', workout: 'Trainings' };
   return { list, retry: list.some(x => /HTTP (429|5\d\d|408)/.test(x)),
     text: list.map(x => { const i = x.indexOf(':'), ep = i > 0 ? x.slice(0, i) : x, why = i > 0 ? x.slice(i + 1).trim() : ''; return (NAMES[ep] || ep) + (why ? ' (' + why + ')' : ''); }).join(', ') };
 }
@@ -839,6 +852,7 @@ function ouraBgTake() {
   let j = null; try { j = JSON.parse(s); } catch (e) { return false; }
   if (!j || !j.data || j.data.error) return false;
   const n = ouraMerge(db.oura.days, j.data);
+  ktMerge(ouraCurves(j.data));
   if (j.at > (db.oura.last || 0)) db.oura.last = j.at;
   db.oura.bgAt = j.at; db.oura.err = '';
   if (!db.oura.gapsAt || j.at >= db.oura.gapsAt) { db.oura.gaps = ouraGaps(j.data.gaps).list; db.oura.gapsAt = j.at; }
@@ -943,6 +957,7 @@ function ouraHomeCard() {
   if (info.length) h += '<div class="muted small" style="margin-top:8px">' + info.join(' · ') + '</div>';
   if (st.marks.length) h += '<div class="small" style="margin-top:6px;color:var(--warn)">' + st.marks.map(esc).join('<br>') + '</div>';
   h += baseDevHtml(baseDev(db.oura.days, cur));
+  if (x.nadir_zeit) h += '<div class="row small" style="margin-top:6px"><span class="muted grow">Puls-Tiefpunkt ' + esc(x.nadir_zeit) + (x.nadir_h != null ? ' (' + hFmt(x.nadir_h) + ' nach dem Zubettgehen)' : '') + '</span><button class="ghost small" data-a="go" data-v="tief">Oura tief ›</button></div>';
   if (cur === today() && (db.oura.gaps || []).length) { const g = ouraGaps(db.oura.gaps); h += '<div class="small muted" style="margin-top:6px">Letzter Abruf unvollständig: ' + esc(g.text) + (g.retry ? '. Wird gleich nachgeholt.' : '.') + '</div>'; }
   return h + '</div>';
 }
@@ -2789,9 +2804,236 @@ document.addEventListener('change', e => {
   if (e.target && e.target.id === 'r-hm' && /^\d\d:\d\d$/.test(e.target.value)) { db.settings.remind = Object.assign(remindCfg(), { hm: e.target.value }); store(K.set, db.settings); remindApply(); render('settings'); }
 });
 
+// ---------------------------------------------------------------- Oura tief (seit 2.17)
+// Daniels Wunsch (2026-12-16): tiefer als die Oura-App. Drei Teile, alles aus seinen eigenen Oura-Daten:
+// 1) Nachtkurven: Puls-Tiefpunkt und HRV-Verlauf (5-min-Kurven aus sleep.heart_rate/hrv, als 30-min-Mittel in healthlog.ouratief.v1)
+// 2) Schlafrhythmus: Werktag/Wochenende, Social Jetlag, Regelmaessigkeit, Schlafschuld 14 Naechte, Bettzeit-Fenster
+// 3) Trainingslast: Last 7 gegen 28 Tage aus Ouras Aktivitaetsminuten, HRV-Erholung nach harten Tagen
+// Oura-Eintrag am Datum D = Nacht vor D (bett_start ist der Abend D-1). Zusammenhaenge sind als solche gekennzeichnet.
+const KT = 'healthlog.ouratief.v1', KT_DAYS = 150, TF_BIN = 6;   // 6 x 5 min = 30-min-Mittel
+db.ouraK = load(KT, {});
+/** Kurven der Hauptnacht je Tag: {datum: {s: 'HH:MM', hr: [..], hrv: [..]}} (reine Funktion). */
+function ouraCurves(raw) {
+  const out = {}, byDay = {};
+  for (const s of (raw && raw.sleep) || []) if (s && s.day && s.type === 'long_sleep') { const m = byDay[s.day]; if (!m || (s.total_sleep_duration || 0) > (m.total_sleep_duration || 0)) byDay[s.day] = s; }
+  const bins = sm => { const it = (sm && sm.items) || [], f = Math.max(1, Math.round(TF_BIN * 300 / ((sm && sm.interval) || 300))), o = [];
+    for (let i = 0; i < it.length; i += f) { const v = it.slice(i, i + f).filter(x => x > 0); o.push(v.length ? Math.round(mean(v)) : null); } return o; };
+  for (const d in byDay) { const m = byDay[d], hr = bins(m.heart_rate), hv = bins(m.hrv);
+    if (hr.filter(v => v != null).length >= 4) out[d] = { s: hmLocal((m.heart_rate && m.heart_rate.timestamp) || m.bedtime_start), hr, hrv: hv }; }
+  return out;
+}
+function ktMerge(c) {
+  if (!c || !Object.keys(c).length) return;
+  Object.assign(db.ouraK, c);
+  const cut = addDays(today(), -KT_DAYS); for (const d in db.ouraK) if (d < cut) delete db.ouraK[d];
+  store(KT, db.ouraK);
+}
+const hmOfMin = m => hmAdd('00:00', m), hFmt = h => { const m = Math.round(h * 60); return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') + ' h'; };
+function welchT(a, b) { const v = (sd(a) ** 2) / a.length + (sd(b) ** 2) / b.length; return v > 0 ? (mean(a) - mean(b)) / Math.sqrt(v) : 0; }
+// Abend-Faktoren fuer den Tiefpunkt: rows[D-1] gegen die Nacht od[D]
+const TF_FAKT = [['alkohol', 'Alkohol'], ['essen_spaet', 'Letzte Mahlzeit ab 20 Uhr'], ['training_spaet', 'Training ab 20 Uhr'], ['stress_hoch', 'Stress hoch (4–5)'],
+  ['arbeit_spaet', 'Arbeit nach 19 Uhr'], ['handy_spaet', 'Handy nach 23 Uhr'], ['koffein_spaet', 'Kaffee ab 14 Uhr']];
+const TF_MIN = 5, TF_NADIR_DIFF = 0.5;   // mind. 5 Abende je Seite; „deutlich“ ab 30 min Verschiebung und t >= 2
+
+/** 1) Nachtkurven bis zum Morgen `to` (Fenster win Naechte). */
+function tfNight(od, rows, to, win) {
+  win = win || 60; const ds = []; for (let i = 0; i < win; i++) ds.push(addDays(to, -i));
+  const n = ds.map(d => ({ d, x: od[d] })).filter(o => o.x && o.x.nadir_h != null);
+  const r = { n: n.length, last: null, fakt: [] };
+  if (!n.length) return r;
+  const l = n[0]; r.last = { d: l.d, nadir_h: l.x.nadir_h, nadir_zeit: l.x.nadir_zeit, anteil: l.x.nadir_anteil, hrv_anstieg: l.x.hrv_anstieg, ruhepuls: l.x.ruhepuls };
+  const n30 = n.filter(o => o.d > addDays(to, -30)), nh = n30.map(o => o.x.nadir_h).sort((a, b) => a - b);
+  if (nh.length >= 5) { r.median_h = nh[Math.floor(nh.length / 2)]; r.spaetAnteil = Math.round(n30.filter(o => o.x.nadir_anteil > 0.5).length / n30.length * 100); r.n30 = n30.length;
+    const ha = n30.map(o => o.x.hrv_anstieg).filter(v => v != null); if (ha.length >= 5) r.anstieg = Math.round(mean(ha)); }
+  for (const f of TF_FAKT) {
+    const yes = [], no = [];
+    for (const o of n) { const v = rows[addDays(o.d, -1)] && rows[addDays(o.d, -1)][f[0]]; if (v === true) yes.push(o.x.nadir_h); else if (v === false) no.push(o.x.nadir_h); }
+    if (yes.length < TF_MIN || no.length < TF_MIN) continue;
+    const diff = mean(yes) - mean(no), t = welchT(yes, no);
+    r.fakt.push({ k: f[0], label: f[1], with: mean(yes), without: mean(no), diff, t, nY: yes.length, nN: no.length, clear: Math.abs(diff) >= TF_NADIR_DIFF && Math.abs(t) >= 2 });
+  }
+  r.fakt.sort((a, b) => b.diff - a.diff);
+  return r;
+}
+/** Mittlere Kurve (Puls oder HRV) der Naechte vor `to` gegen die letzte Nacht. */
+function tfAvgCurve(kc, to, key, win) {
+  const ds = Object.keys(kc).filter(d => d <= to && d > addDays(to, -(win || 30))).sort();
+  if (ds.length < 3) return null;
+  const len = Math.min(20, Math.max(...ds.map(d => (kc[d][key] || []).length))), avg = [];
+  for (let i = 0; i < len; i++) { const v = ds.map(d => (kc[d][key] || [])[i]).filter(x => x > 0); avg.push(v.length >= Math.max(3, ds.length / 3) ? Math.round(mean(v) * 10) / 10 : null); }
+  const lastD = ds[ds.length - 1];
+  return { avg, last: (kc[lastD][key] || []).slice(0, 20), lastD, n: ds.length };
+}
+function tfCurveSvg(c, unit, low) {
+  if (!c) return '';
+  const W = 320, H = 110, P = 26, all = c.avg.concat(c.last).filter(v => v > 0);
+  if (all.length < 4) return '';
+  let lo = Math.min(...all), hi = Math.max(...all); const pad = Math.max(1, (hi - lo) * 0.1); lo -= pad; hi += pad;
+  const len = Math.max(c.avg.length, c.last.length), X = i => P + i * (W - P - 6) / Math.max(1, len - 1), Y = v => 6 + (hi - v) * (H - 24) / (hi - lo);
+  const line = (a, col, w, dash) => { let s = '', seg = []; a.forEach((v, i) => { if (v > 0) seg.push(X(i).toFixed(1) + ',' + Y(v).toFixed(1)); else if (seg.length) { s += pl(seg); seg = []; } }); if (seg.length) s += pl(seg); return s;
+    function pl(p) { return '<polyline points="' + p.join(' ') + '" fill="none" stroke="' + col + '" stroke-width="' + w + '"' + (dash ? ' stroke-dasharray="4 3"' : '') + '/>'; } };
+  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:auto;display:block;margin-top:4px">';
+  s += '<text x="2" y="' + (Y(hi - pad) + 4) + '" fill="var(--muted)" font-size="10">' + Math.round(hi - pad) + '</text><text x="2" y="' + (Y(lo + pad) + 4) + '" fill="var(--muted)" font-size="10">' + Math.round(lo + pad) + '</text>';
+  for (let h = 0; h * 2 < len; h += 2) s += '<text x="' + X(h * 2) + '" y="' + (H - 3) + '" fill="var(--muted)" font-size="10" text-anchor="middle">' + h + ' h</text>';
+  s += line(c.avg, 'var(--muted)', 1.5, true) + line(c.last, 'var(--acc)', 2.2);
+  const lv = c.last.filter(v => v > 0);
+  if (low && lv.length) { const m = Math.min(...lv), i = c.last.indexOf(m); s += '<circle cx="' + X(i).toFixed(1) + '" cy="' + Y(m).toFixed(1) + '" r="3.5" fill="var(--acc)"/>'; }
+  return s + '</svg><div class="muted small">Grün: Nacht auf ' + dLabel(c.lastD) + ' · gestrichelt: Ø der letzten ' + c.n + ' Nächte · ' + unit + ', 30-min-Mittel ab dem Zubettgehen</div>';
+}
+
+/** 2) Schlafrhythmus bis zum Morgen `to`. bedarf = Schlafbedarf in h. */
+function tfRhythm(od, to, bedarf) {
+  const r = { bedarf };
+  const grp = { wk: [], we: [] };
+  for (let i = 0; i < 28; i++) { const d = addDays(to, -i), y = od[d]; if (!y || !y.bett_start || !y.aufwachen) continue;
+    const b = spMin(y.bett_start, true), a = spMin(y.aufwachen) + 1440, mid = (b + a) / 2;
+    (wd(d) === 0 || wd(d) === 6 ? grp.we : grp.wk).push({ b, a, mid, h: y.schlaf_h }); }
+  const g = a => a.length ? { n: a.length, bett: mean(a.map(x => x.b)), auf: mean(a.map(x => x.a)), mid: mean(a.map(x => x.mid)), h: a.some(x => x.h != null) ? mean(a.filter(x => x.h != null).map(x => x.h)) : null } : null;
+  r.wk = g(grp.wk); r.we = g(grp.we);
+  if (grp.wk.length >= 8 && grp.we.length >= 3) r.jetlag_min = Math.round(r.we.mid - r.wk.mid);
+  // Regelmaessigkeit: Streuung von Bett- und Aufstehzeit, 14 Naechte
+  const b14 = [], a14 = [];
+  for (let i = 0; i < 14; i++) { const y = od[addDays(to, -i)]; if (y && y.bett_start) b14.push(spMin(y.bett_start, true)); if (y && y.aufwachen) a14.push(spMin(y.aufwachen)); }
+  if (b14.length >= 7) { r.sdBett = Math.round(sd(b14)); r.sdAuf = a14.length >= 7 ? Math.round(sd(a14)) : null; }
+  // Schlafschuld: Summe (Bedarf - Schlaf) der letzten 14 Naechte, nie unter 0; Naechte ohne Wert zaehlen nicht
+  const nights = [];
+  for (let i = 13; i >= 0; i--) { const d = addDays(to, -i), y = od[d]; nights.push({ d, h: y && y.schlaf_h != null ? y.schlaf_h : null }); }
+  const kn = nights.filter(x => x.h != null);
+  r.nights = nights; r.nKnown = kn.length;
+  if (kn.length >= 7) { r.schuld_h = Math.max(0, kn.reduce((s, x) => s + bedarf - x.h, 0)); r.schnitt_h = mean(kn.map(x => x.h));
+    const a = kn.filter(x => x.d > addDays(to, -7)), b = kn.filter(x => x.d <= addDays(to, -7));
+    if (a.length >= 3 && b.length >= 3) { r.woche_h = mean(a.map(x => x.h)); r.vorwoche_h = mean(b.map(x => x.h)); } }
+  // Bettzeit-Fenster: 30-min-Fenster der letzten 120 Naechte, je mind. 5 Naechte
+  const bins = {};
+  for (let i = 0; i < 120; i++) { const d = addDays(to, -i), y = od[d]; if (!y || !y.bett_start) continue; const m = spMin(y.bett_start, true); if (m < 1260 || m >= 1590) continue;
+    const k = Math.floor(m / 30) * 30; (bins[k] = bins[k] || []).push(y); }
+  const avg = (a, k) => { const v = a.map(y => y[k]).filter(x => typeof x === 'number'); return v.length >= 3 ? mean(v) : null; };
+  r.bins = Object.keys(bins).map(Number).sort((a, b) => a - b).filter(k => bins[k].length >= TF_MIN).map(k => ({ von: k, n: bins[k].length, readiness: avg(bins[k], 'readiness'), score: avg(bins[k], 'schlafscore'), h: avg(bins[k], 'schlaf_h'), hrv: avg(bins[k], 'hrv') }));
+  const key = r.bins.every(x => x.readiness != null) ? 'readiness' : 'score';
+  if (r.bins.length >= 2 && r.bins.every(x => x[key] != null)) {
+    const best = r.bins.reduce((a, b) => b[key] > a[key] ? b : a), rest = r.bins.filter(x => x !== best), restAvg = mean(rest.map(x => x[key]));
+    r.best = { von: best.von, key, diff: best[key] - restAvg, clear: best[key] - restAvg >= 3 };   // 3 Punkte = Rauschgrenze Readiness im Wochencheck
+  }
+  return r;
+}
+
+/** Belastung eines Tages aus Ouras Aktivitaetsminuten: mittel + 2 x hoch. null ohne Daten. */
+function tfLoad(x) { return x && (x.akt_hoch_min != null || x.akt_mittel_min != null) ? (x.akt_mittel_min || 0) + 2 * (x.akt_hoch_min || 0) : null; }
+function tfHardType(r) {
+  if (!r) return null;
+  if (r.cardio_4x4 === true) return '4x4'; if (r.kraft === true) return 'Kraft'; if (r.padel === true) return 'Padel';
+  if (r.wo_hart_min >= 20) return 'Oura: hartes Training'; if (r.akt_hoch_min >= 30) return 'Oura: viel hohe Aktivität';
+  return null;
+}
+/** 3) Trainingslast und HRV-Erholung bis zum Tag `to`. */
+function tfLoadStats(od, rows, to) {
+  const r = { days: [] };
+  for (let i = 27; i >= 0; i--) { const d = addDays(to, -i); r.days.push({ d, l: tfLoad(od[d]), hard: tfHardType(rows[d]) }); }
+  const k28 = r.days.filter(x => x.l != null), k7 = r.days.slice(-7).filter(x => x.l != null);
+  if (k28.length >= 21 && k7.length >= 5) { r.akut = mean(k7.map(x => x.l)); r.chron = mean(k28.map(x => x.l)); r.acwr = r.chron > 0 ? r.akut / r.chron : null; }
+  // Erholung: harte Tage der letzten 120 Tage (bis 2 Naechte vor to). Basis = HRV der 7 Naechte bis zum Morgen des Trainingstags.
+  const ev = [];
+  for (let i = 2; i < 120; i++) {
+    const d = addDays(to, -i), typ = tfHardType(rows[d]); if (!typ) continue;
+    const base = []; for (let j = 0; j < 7; j++) { const y = od[addDays(d, -j)]; if (y && y.hrv > 0) base.push(Math.log(y.hrv)); }
+    const n1 = od[addDays(d, 1)]; if (base.length < 4 || !n1 || !(n1.hrv > 0)) continue;
+    const b = Math.exp(mean(base)), dev = [];
+    for (let k = 1; k <= 4; k++) { const y = od[addDays(d, k)]; dev.push(y && y.hrv > 0 ? (y.hrv / b - 1) * 100 : null); }
+    let rec = null; for (let k = 0; k < 4; k++) { if (dev[k] == null) break; if (dev[k] >= -5) { rec = k + 1; break; } }
+    ev.push({ d, typ: typ.startsWith('Oura') ? 'Sonst hart (Oura)' : typ, base: b, dev, rec, folge: !!tfHardType(rows[addDays(d, 1)]) });
+  }
+  r.events = ev;
+  const types = {}; for (const e of ev) (types[e.typ] = types[e.typ] || []).push(e);
+  r.byType = Object.keys(types).map(t => { const a = types[t], col = k => { const v = a.map(e => e.dev[k]).filter(x => x != null); return v.length >= 2 ? mean(v) : null; };
+    const recs = a.map(e => e.rec == null ? 5 : e.rec).sort((x, y) => x - y);
+    return { typ: t, n: a.length, n1: col(0), n2: col(1), n3: col(2), recMed: recs[Math.floor(recs.length / 2)] }; }).filter(x => x.n >= 3).sort((a, b) => b.n - a.n);
+  return r;
+}
+function tfAcwrTxt(a) { return a == null ? '' : a < 0.8 ? 'weniger als gewohnt' : a <= 1.3 ? 'im gewohnten Rahmen' : a <= 1.5 ? 'etwas mehr als gewohnt' : 'deutlich mehr als gewohnt'; }
+const pctTxt = v => v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(Math.round(v)) + ' %';
+const deMin = m => (m > 0 ? '+' : m < 0 ? '−' : '±') + Math.abs(Math.round(m)) + ' min';
+
+/** OURA-TIEF-Block fuer den Health-OS-Chat (reine Funktion). */
+function tfText(nt, rh, ld, to) {
+  const L = ['OURA-TIEF bis ' + to], j = { bis: to };
+  if (nt.last) { L.push('Puls-Tiefpunkt letzte Nacht: ' + (nt.last.nadir_zeit || '–') + ', ' + hFmt(nt.last.nadir_h) + ' nach dem Zubettgehen' + (nt.median_h != null ? ' (sonst Median ' + hFmt(nt.median_h) + ', ' + nt.spaetAnteil + ' % der Nächte in der 2. Hälfte)' : '') + (nt.last.hrv_anstieg != null ? '; HRV 2. gegen 1. Nachthälfte ' + (nt.last.hrv_anstieg > 0 ? '+' : '') + nt.last.hrv_anstieg + ' ms' : ''));
+    j.nadir = { zeit: nt.last.nadir_zeit, h: nt.last.nadir_h, median_h: nt.median_h, anteil_spaet_pct: nt.spaetAnteil, hrv_anstieg: nt.last.hrv_anstieg }; }
+  const cf = nt.fakt.filter(f => f.clear);
+  if (cf.length) { L.push('Tiefpunkt-Zusammenhänge (deutlich): ' + cf.map(f => f.label + ' ' + deMin(f.diff * 60) + ' (n ' + f.nY + '/' + f.nN + ')').join('; ')); j.nadir_faktoren = cf.map(f => ({ k: f.k, diff_min: Math.round(f.diff * 60), n: [f.nY, f.nN] })); }
+  if (rh.wk && rh.we) L.push('Rhythmus 28 T: Werktag Bett ' + hmOfMin(rh.wk.bett) + ', auf ' + hmOfMin(rh.wk.auf) + (rh.wk.h != null ? ', ' + f1(rh.wk.h) + ' h' : '') + ' · Wochenende Bett ' + hmOfMin(rh.we.bett) + ', auf ' + hmOfMin(rh.we.auf) + (rh.we.h != null ? ', ' + f1(rh.we.h) + ' h' : '') + (rh.jetlag_min != null ? ' · Social Jetlag ' + rh.jetlag_min + ' min' : ''));
+  if (rh.sdBett != null) L.push('Streuung 14 N: Bett ±' + rh.sdBett + ' min' + (rh.sdAuf != null ? ', Aufstehen ±' + rh.sdAuf + ' min' : ''));
+  if (rh.schuld_h != null) L.push('Schlafschuld 14 N (Bedarf ' + f1(rh.bedarf) + ' h): ' + f1(rh.schuld_h) + ' h, Ø ' + f1(rh.schnitt_h) + ' h');
+  if (rh.best) L.push('Bettzeit-Fenster mit bester ' + (rh.best.key === 'readiness' ? 'Readiness' : 'Schlafscore') + ': ' + hmOfMin(rh.best.von) + '–' + hmOfMin(rh.best.von + 30) + ' (+' + f1(rh.best.diff) + (rh.best.clear ? '' : ', unter der Rauschgrenze') + ')');
+  j.rhythmus = { social_jetlag_min: rh.jetlag_min, sd_bett_min: rh.sdBett, sd_auf_min: rh.sdAuf, schlafschuld_h: rh.schuld_h != null ? r1(rh.schuld_h) : null, bedarf_h: rh.bedarf, bestes_fenster: rh.best ? hmOfMin(rh.best.von) : null };
+  if (ld.acwr != null) { L.push('Last 7/28 T: ' + Math.round(ld.akut) + '/' + Math.round(ld.chron) + ' Punkte = ' + r2(ld.acwr) + ' (' + tfAcwrTxt(ld.acwr) + ')'); j.last = { akut: Math.round(ld.akut), chronisch: Math.round(ld.chron), verhaeltnis: r2(ld.acwr) }; }
+  if (ld.byType.length) { L.push('HRV nach harten Tagen: ' + ld.byType.map(x => x.typ + ' (n ' + x.n + ') Nacht 1 ' + pctTxt(x.n1) + ', 2 ' + pctTxt(x.n2) + ', zurück nach ~' + (x.recMed > 4 ? '>4' : x.recMed) + ' N').join('; '));
+    j.erholung = ld.byType.map(x => ({ typ: x.typ, n: x.n, nacht1_pct: x.n1 == null ? null : Math.round(x.n1), nacht2_pct: x.n2 == null ? null : Math.round(x.n2), naechte_bis_basis: x.recMed > 4 ? '>4' : x.recMed })); }
+  return L.join('\n') + '\n\nOURA-TIEF-JSON-START\n' + JSON.stringify(j) + '\nOURA-TIEF-JSON-ENDE';
+}
+
+function viewTief() {
+  const od = db.oura.days || {}, rows = rowsAll(db.days, db.metrics, db.settings.ziel), last = Object.keys(od).filter(d => od[d].schlaf_h != null).sort().pop();
+  if (!last) { view.innerHTML = '<div class="card"><h2>Oura tief</h2><div class="muted small">Noch keine Oura-Daten. In den Einstellungen mit Oura verbinden.</div></div>'; return; }
+  const to = last, bed = db.settings.schlafBedarf || 7.5, nt = tfNight(od, rows, to), rh = tfRhythm(od, to, bed), ld = tfLoadStats(od, rows, today());
+  let h = '';
+  // 1) Nachtkurven
+  h += '<div class="card"><h2>Nachtkurven</h2>';
+  if (!nt.last) h += '<div class="muted small">Noch keine Puls-Kurven. HealthLog holt sie beim nächsten Oura-Abruf für die letzten 120 Nächte nach.</div>';
+  else {
+    h += '<div class="row"><div class="grow"><div class="big" style="font-size:22px">' + esc(nt.last.nadir_zeit || '–') + '</div><div class="muted small">Puls-Tiefpunkt · ' + hFmt(nt.last.nadir_h) + ' nach dem Zubettgehen' + (nt.last.anteil != null ? ' (' + Math.round(nt.last.anteil * 100) + ' % der Nacht)' : '') + '</div></div>' +
+      (nt.last.hrv_anstieg != null ? '<div style="text-align:right"><div class="big" style="font-size:22px">' + (nt.last.hrv_anstieg > 0 ? '+' : '') + nt.last.hrv_anstieg + '<span class="small muted"> ms</span></div><div class="muted small">HRV 2. gegen 1. Hälfte</div></div>' : '') + '</div>';
+    if (nt.median_h != null) h += '<div class="small" style="margin-top:6px">Letzte ' + nt.n30 + ' Nächte: Tiefpunkt im Median ' + hFmt(nt.median_h) + ' nach dem Zubettgehen, in ' + nt.spaetAnteil + ' % der Nächte erst in der zweiten Hälfte' + (nt.anstieg != null ? '; HRV steigt im Schnitt um ' + nt.anstieg + ' ms zur zweiten Hälfte' : '') + '.</div>';
+    h += tfCurveSvg(tfAvgCurve(db.ouraK, to, 'hr', 30), 'Puls', true) + tfCurveSvg(tfAvgCurve(db.ouraK, to, 'hrv', 30), 'HRV in ms', false);
+    h += '<div style="margin-top:8px"><b class="small">Was verschiebt deinen Tiefpunkt?</b>' + (nt.fakt.length ? nt.fakt.map(f => '<div class="item"><div class="grow">' + esc(f.label) + '<div class="muted small">' + f.nY + ' Abende mit, ' + f.nN + ' ohne · ' + hFmt(f.with) + ' gegen ' + hFmt(f.without) + '</div></div><b class="' + (f.clear ? (f.diff > 0 ? 'bad' : 'good') : 'muted') + '">' + deMin(f.diff * 60) + '</b></div>').join('')
+      : '<div class="muted small">Noch zu wenige Abende mit Einträgen (je Seite mindestens ' + TF_MIN + '). Alkohol, späte Mahlzeit, Training, Stress und Arbeitsende in HealthLog abhaken füllt das.</div>') + '</div>';
+    h += '<div class="muted small" style="margin-top:6px">Der Puls fällt nachts meist in der ersten Hälfte am tiefsten. Liegt der Tiefpunkt spät, war der Körper lange mit etwas beschäftigt; Oura nennt dafür vor allem späte Mahlzeiten, Alkohol, spätes Training und Stress. Die Liste zeigt nur, was in deinen eigenen Nächten zusammen auftrat (Zusammenhang, kein Beweis); farbig ab 30 min Unterschied und klar über dem üblichen Schwanken.</div>';
+  }
+  h += '</div>';
+  // 2) Schlafrhythmus
+  h += '<div class="card"><h2>Schlafrhythmus</h2>';
+  if (rh.wk && rh.we) h += '<div class="item"><div class="grow muted small"></div><b class="small" style="min-width:90px;text-align:right">Werktag</b><b class="small" style="min-width:90px;text-align:right">Wochenende</b></div>' +
+    [['Ins Bett', 'bett', hmOfMin], ['Aufgewacht', 'auf', hmOfMin], ['Schlafmitte', 'mid', hmOfMin], ['Schlaf', 'h', v => v == null ? '–' : f1(v).replace('.', ',') + ' h']].map(x =>
+      '<div class="item"><div class="grow">' + x[0] + '</div><span style="min-width:90px;text-align:right">' + x[2](rh.wk[x[1]]) + '</span><span style="min-width:90px;text-align:right">' + x[2](rh.we[x[1]]) + '</span></div>').join('');
+  if (rh.jetlag_min != null) h += '<div class="item"><div class="grow">Social Jetlag<div class="muted small">Schlafmitte Wochenende minus Werktag</div></div><b>' + (rh.jetlag_min < 0 ? '−' : '') + hFmt(Math.abs(rh.jetlag_min) / 60).replace(' h', ' h') + '</b></div>';
+  if (rh.sdBett != null) h += '<div class="item"><div class="grow">Regelmäßigkeit (14 Nächte)<div class="muted small">typische Abweichung vom eigenen Schnitt</div></div><b>Bett ±' + rh.sdBett + (rh.sdAuf != null ? ' · auf ±' + rh.sdAuf : '') + ' min</b></div>';
+  if (rh.schuld_h != null) {
+    const mx = Math.max(bed + 1, ...rh.nights.filter(x => x.h != null).map(x => x.h)), W = 300, H = 60, bw = W / 14;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + (H + 12) + '" style="width:100%;height:auto;display:block;margin-top:4px">';
+    rh.nights.forEach((x, i) => { if (x.h == null) return; const bh = x.h / mx * H; svg += '<rect x="' + (i * bw + 2) + '" y="' + (H - bh) + '" width="' + (bw - 4) + '" height="' + bh + '" rx="2" fill="' + (x.h >= bed ? 'var(--good)' : 'var(--acc)') + '" opacity="' + (x.h >= bed ? 0.9 : 0.6) + '"/>';
+      svg += '<text x="' + (i * bw + bw / 2) + '" y="' + (H + 11) + '" fill="var(--muted)" font-size="9" text-anchor="middle">' + WD[wd(x.d)].slice(0, 1) + '</text>'; });
+    svg += '<line x1="0" x2="' + W + '" y1="' + (H - bed / mx * H) + '" y2="' + (H - bed / mx * H) + '" stroke="var(--warn)" stroke-dasharray="4 3"/></svg>';
+    h += '<div class="item" style="display:block"><div class="row"><div class="grow">Schlafschuld (14 Nächte)<div class="muted small">Ø ' + f1(rh.schnitt_h).replace('.', ',') + ' h' + (rh.woche_h != null ? ' · diese Woche ' + f1(rh.woche_h).replace('.', ',') + ' h, davor ' + f1(rh.vorwoche_h).replace('.', ',') + ' h' : '') + (rh.nKnown < 14 ? ' · ' + (14 - rh.nKnown) + ' Nächte ohne Wert' : '') + '</div></div><b class="big" style="font-size:20px">' + f1(rh.schuld_h).replace('.', ',') + ' h</b></div>' + svg +
+      '<div class="chips">Bedarf: ' + [7, 7.5, 8, 8.5].map(v => chip(String(v).replace('.', ',') + ' h', v === bed ? 'on' : '', 'tfbedarf', v)).join('') + '</div></div>';
+  }
+  if (rh.bins.length) h += '<div style="margin-top:8px"><b class="small">Bettzeit und die Nacht danach (120 Nächte)</b>' + rh.bins.map(b => '<div class="item"><div class="grow">' + hmOfMin(b.von) + '–' + hmOfMin(b.von + 30) + '<div class="muted small">' + b.n + ' Nächte' + (b.h != null ? ' · ' + f1(b.h).replace('.', ',') + ' h' : '') + (b.hrv != null ? ' · HRV ' + Math.round(b.hrv) : '') + '</div></div><b class="' + (rh.best && rh.best.von === b.von && rh.best.clear ? 'good' : '') + '">' + (b.readiness != null ? 'Readiness ' + Math.round(b.readiness) : b.score != null ? 'Score ' + Math.round(b.score) : '–') + '</b></div>').join('') +
+    (rh.best ? '<div class="small" style="margin-top:4px">' + (rh.best.clear ? 'Am besten waren deine Nächte, wenn du zwischen ' + hmOfMin(rh.best.von) + ' und ' + hmOfMin(rh.best.von + 30) + ' ins Bett gegangen bist (+' + f1(rh.best.diff).replace('.', ',') + ' gegenüber den anderen Fenstern).' : 'Die Fenster unterscheiden sich um weniger als 3 Punkte – im üblichen Schwanken.') + '</div>' : '') + '</div>';
+  h += '<div class="muted small" style="margin-top:6px">Werktag/Wochenende nach dem Aufwach-Tag (Sa/So = Wochenende), 28 Nächte. Schlafschuld = Summe aus Bedarf minus Schlaf der letzten 14 Nächte, Überschüsse zählen dagegen, nie unter 0. Bettzeit-Fenster je mindestens ' + TF_MIN + ' Nächte; Zusammenhang, kein Beweis (an späten Abenden passiert oft auch anderes).</div></div>';
+  // 3) Trainingslast
+  h += '<div class="card"><h2>Trainingslast & Erholung</h2>';
+  if (ld.acwr != null) {
+    const mx = Math.max(1, ...ld.days.map(x => x.l || 0)), W = 300, H = 50, bw = W / 28;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:auto;display:block;margin-top:4px">';
+    ld.days.forEach((x, i) => { if (x.l == null) return; const bh = Math.max(1, x.l / mx * H); svg += '<rect x="' + (i * bw + 1) + '" y="' + (H - bh) + '" width="' + (bw - 2) + '" height="' + bh + '" fill="' + (x.hard ? 'var(--warn)' : 'var(--acc)') + '" opacity="' + (i >= 21 ? 1 : 0.55) + '"/>'; });
+    svg += '<line x1="0" x2="' + W + '" y1="' + (H - ld.chron / mx * H) + '" y2="' + (H - ld.chron / mx * H) + '" stroke="var(--muted)" stroke-dasharray="4 3"/></svg>';
+    h += '<div class="row"><div class="grow"><div class="big" style="font-size:22px">' + String(r2(ld.acwr)).replace('.', ',') + '</div><div class="muted small">Last 7 Tage ÷ 28 Tage · ' + tfAcwrTxt(ld.acwr) + '</div></div><div class="muted small" style="text-align:right">Ø 7 T ' + Math.round(ld.akut) + '<br>Ø 28 T ' + Math.round(ld.chron) + '</div></div>' + svg +
+      '<div class="muted small">Balken: Belastung je Tag (mittlere + 2× hohe Aktivitätsminuten laut Oura), orange = harter Tag, Linie = Ø 28 Tage.</div>';
+  } else h += '<div class="muted small">Für die Last braucht es mindestens 21 der letzten 28 Tage mit Oura-Aktivitätsminuten. Sie kommen ab jetzt mit jedem Abruf.</div>';
+  h += '<div style="margin-top:8px"><b class="small">Wie lange braucht deine HRV nach harten Tagen?</b>';
+  if (ld.byType.length) h += ld.byType.map(x => '<div class="item"><div class="grow">' + esc(x.typ) + '<div class="muted small">' + x.n + ' Tage · Nacht 1: ' + pctTxt(x.n1) + ' · Nacht 2: ' + pctTxt(x.n2) + ' · Nacht 3: ' + pctTxt(x.n3) + '</div></div><b>' + (x.recMed > 4 ? '> 4 Nächte' : x.recMed === 1 ? '1 Nacht' : x.recMed + ' Nächte') + '</b></div>').join('');
+  else h += '<div class="muted small">Noch zu wenige harte Tage mit HRV davor und danach (je Art mindestens 3). Harte Tage: Kraft, 4x4, Padel aus HealthLog oder dem Gym-Coach, dazu Oura-Trainings mit hoher Intensität (≥ 20 min) oder ≥ 30 min hohe Aktivität.</div>';
+  h += '<div class="muted small" style="margin-top:6px">HRV der Nächte nach dem Training gegen deine Basis (Ø der 7 Nächte bis zum Trainingsmorgen); „zurück“ = erste Nacht höchstens 5 % unter der Basis (Median). Folgen harte Tage dicht aufeinander, mischen sich die Effekte. Last-Verhältnis nach Gabbett (2016): 0,8–1,3 gilt als gewohnter Bereich, über 1,5 als sprunghafter Anstieg.</div></div>';
+  h += '<button class="block primary" data-a="tfcopy">Für Health-OS kopieren</button>';
+  view.innerHTML = h;
+}
+Object.assign(ACT, {
+  tfbedarf(v) { db.settings.schlafBedarf = +v; store(K.set, db.settings); render('tief'); },
+  tfcopy(v, el) { const od = db.oura.days || {}, rows = rowsAll(db.days, db.metrics, db.settings.ziel), to = Object.keys(od).filter(d => od[d].schlaf_h != null).sort().pop() || today();
+    copyText(tfText(tfNight(od, rows, to), tfRhythm(od, to, db.settings.schlafBedarf || 7.5), tfLoadStats(od, rows, today()), to), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; }); },
+});
+
 // ---------------------------------------------------------------- Ansichten
 const view = $('view'), VIEWS = {};
-VIEWS.essen = viewEssen; VIEWS.woche = viewWoche; VIEWS.jahr = viewJahr; VIEWS.labor = viewLabor;
+VIEWS.essen = viewEssen; VIEWS.woche = viewWoche; VIEWS.jahr = viewJahr; VIEWS.labor = viewLabor; VIEWS.tief = viewTief;
 function chip(label, cls, a, v) { return '<button class="chip ' + cls + '" data-a="' + a + '" data-v="' + esc(v) + '">' + esc(label) + '</button>'; }
 function offenHtml(d) {
   const o = openItems(d);
@@ -2849,7 +3091,7 @@ VIEWS.home = () => {
     '<button class="block' + (NATIVE && NATIVE.inbox ? '' : ' primary') + '" data-a="copy">' + (NATIVE && NATIVE.inbox ? 'Nur HealthLog kopieren' : 'Für Health-OS kopieren') + '</button>' +
     '<div class="muted small" style="margin-top:6px">Danach in der Claude-App den Health-OS-Chat öffnen und einfügen. Geht auch mehrmals am Tag.</div>' +
     '<button class="block" data-a="share">Teilen …</button></div>' + reportCard(d);
-  h += '<div class="nav"><button data-a="go" data-v="history">Verlauf</button><button data-a="go" data-v="insights">Was hilft?</button><button data-a="go" data-v="essen">Essen</button><button data-a="go" data-v="woche">Woche</button><button data-a="go" data-v="kalter">Körper-Alter</button><button data-a="go" data-v="jahr">Jahr</button><button data-a="go" data-v="labor">Labor</button><button data-a="go" data-v="settings">Einstellungen</button></div>';
+  h += '<div class="nav"><button data-a="go" data-v="history">Verlauf</button><button data-a="go" data-v="insights">Was hilft?</button><button data-a="go" data-v="essen">Essen</button><button data-a="go" data-v="woche">Woche</button><button data-a="go" data-v="kalter">Körper-Alter</button><button data-a="go" data-v="jahr">Jahr</button><button data-a="go" data-v="labor">Labor</button><button data-a="go" data-v="tief">Oura tief</button><button data-a="go" data-v="settings">Einstellungen</button></div>';
   view.innerHTML = h;
 };
 let insOut = null;
@@ -2995,7 +3237,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div><button class="block ghost" data-a="csv" style="margin-top:8px">Alle Tage als Tabelle (CSV)</button></div>' +
     remindCard() + ouraSettingsCard() + hcSettingsCard() + scSettingsCard() +
     '<div class="card"><h2>Diagnose</h2><button class="block" data-a="go" data-v="diag">Läuft alles?</button><div class="muted small" style="margin-top:6px">Oura, Hintergrundabruf, Freigaben, Lieferungen der anderen Apps und Sicherung auf einen Blick, auch als Text für Claude.</div></div>' +
-    '<div class="muted small">HealthLog v2.16.1 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.17 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -3474,7 +3716,7 @@ function diagCtx() {
   let kb = 0; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^healthlog\./.test(k)) kb += (localStorage.getItem(k) || '').length; } } catch (e) { /* egal */ }
   const st = ouraStatus(), sd = Object.keys(db.screen || {}).sort();
   let nano = null; try { nano = NATIVE ? HlNano.status() : null; } catch (e) { nano = null; }
-  return { now: Date.now(), version: '2.16.1', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
+  return { now: Date.now(), version: '2.17', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
     oura: { status: st, last: db.oura.last, bgAt: db.oura.bgAt, err: db.oura.err, gaps: db.oura.gaps || [], days: Object.keys(db.oura.days).length, todayOk: !!db.oura.days[today()] },
     screen: { granted: NATIVE ? scGranted() : null, lastDay: sd[sd.length - 1] || '' }, appsAt: (db.apps || {}).at,
     inbox: NATIVE ? inboxFor(today()) : {}, bkFolder: NATIVE ? bkFolder() : null, nano };
@@ -3511,7 +3753,7 @@ Object.assign(ACT, {
 function render(name) {
   if (!VIEWS[name]) name = 'home';
   const home = name === 'home';
-  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : name === 'routine' ? 'Routine' : name === 'apps' ? 'Deine Apps' : name === 'backup' ? 'Sicherung' : name === 'kalter' ? 'Körper-Alter' : name === 'essen' ? 'Essen' : name === 'woche' ? 'Woche' : name === 'diag' ? 'Diagnose' : name === 'jahr' ? 'Jahr' : name === 'labor' ? 'Laborwerte' : 'Einstellungen';
+  $('title').textContent = home ? (cur === today() ? 'Heute · ' : '') + dLabel(cur) : name === 'history' ? 'Verlauf' : name === 'insights' ? 'Was hilft?' : name === 'routine' ? 'Routine' : name === 'apps' ? 'Deine Apps' : name === 'backup' ? 'Sicherung' : name === 'kalter' ? 'Körper-Alter' : name === 'essen' ? 'Essen' : name === 'woche' ? 'Woche' : name === 'diag' ? 'Diagnose' : name === 'jahr' ? 'Jahr' : name === 'labor' ? 'Laborwerte' : name === 'tief' ? 'Oura tief' : 'Einstellungen';
   $('hl').textContent = '‹'; $('hl').onclick = home ? ACT.prev : () => history.back();
   $('hr').textContent = home && cur < today() ? '›' : ''; $('hr').onclick = home ? ACT.next : null;
   VIEWS[name]();
@@ -3960,6 +4202,35 @@ function hlTestsRun() {
       wkLevers(ws, null, hr).some(x => x.k === 'handy') && !wkLevers(ws, null, []).some(x => x.k === 'handy') && wkLevers(ws, null, hr).length <= 3, JSON.stringify(pl));
     t('Woche: 4x4 von Hand zählt (vorher nur aus dem Gym-Coach)', dayRow({ datum: '2026-12-01', mahlzeiten: [], training_typ: '4x4' }, {}, 135).cardio_4x4 === true && dayRow({ datum: '2026-12-01', mahlzeiten: [], training_typ: 'Tag A' }, {}, 135).cardio_4x4 === undefined);
     t('Woche: Muster nur deutliche, höchstens 3', wkMuster(sr, '2026-11-30').length >= 1 && wkMuster(sr, '2026-11-30').length <= 3 && wkMuster(sr, '2026-11-30').every(r => r.strong)); }
+  { // 2.17: Oura tief
+    const hrIt = (n, nad) => Array.from({ length: n }, (_, i) => i === nad ? 48 : 60 - Math.round(8 * Math.sin(Math.PI * i / n)) + (i === 3 ? null : 0)).map((v, i) => i === 3 ? null : v);
+    const raw = { sleep: [{ day: '2026-12-10', type: 'long_sleep', total_sleep_duration: 25200, time_in_bed: 27000, bedtime_start: '2026-12-09T23:00:00+01:00', bedtime_end: '2026-12-10T06:30:00+01:00',
+      heart_rate: { interval: 300, timestamp: '2026-12-09T23:00:00+01:00', items: hrIt(90, 60) }, hrv: { interval: 300, timestamp: '2026-12-09T23:00:00+01:00', items: Array.from({ length: 90 }, (_, i) => i < 45 ? 40 : 52) } }],
+      daily_activity: [{ day: '2026-12-10', steps: 9000, active_calories: 500, high_activity_time: 1800, medium_activity_time: 2400 }],
+      workout: [{ day: '2026-12-10', activity: 'strengthTraining', intensity: 'hard', start_datetime: '2026-12-10T18:00:00+01:00', end_datetime: '2026-12-10T19:00:00+01:00' }, { day: '2026-12-10', activity: 'walking', intensity: 'easy', start_datetime: '2026-12-10T12:00:00+01:00', end_datetime: '2026-12-10T12:30:00+01:00' }] };
+    const od0 = ouraDays(raw)['2026-12-10'], kc = ouraCurves(raw)['2026-12-10'];
+    t('Oura tief: Tiefpunkt-Zeit, HRV-Anstieg, Aktivität, Trainings', od0.nadir_zeit === '04:00' && od0.nadir_h === 5 && od0.hrv_anstieg === 12 && od0.akt_hoch_min === 30 && od0.akt_mittel_min === 40 && od0.wo_min === 90 && od0.wo_hart_min === 60 && od0.wo_art === 'strengthTraining, walking', JSON.stringify(od0));
+    t('Oura tief: Kurven als 30-min-Mittel', kc && kc.s === '23:00' && kc.hr.length === 15 && kc.hrv.length === 15 && kc.hrv[0] === 40 && kc.hrv[14] === 52, kc && JSON.stringify(kc).slice(0, 120));
+    // 90 Naechte: Alkohol jeden 3. Abend -> Tiefpunkt 1,5 h spaeter; Bettzeit 22:30 vs 23:30 (fruehe Naechte +6 Readiness); Kraft jeden 7. Tag -> HRV 2 Naechte tiefer
+    const T = '2026-12-01', od = {}, rows = {}, w = i => [0, 2, -1, 1, -2, 0, 1][i % 7];
+    for (let i = 0; i < 90; i++) { const d = addDays(T, -i), early = i % 2 === 0;
+      od[d] = { schlaf_h: 7 + w(i) / 10, zeit_im_bett_h: 7.6, bett_start: early ? '22:30' : '23:30', aufwachen: wd(d) === 0 || wd(d) === 6 ? '08:30' : '06:30', readiness: (early ? 82 : 76) + w(i + 1), hrv: 50 + w(i + 2), nadir_h: 2.5 + w(i + 3) / 10, nadir_anteil: 0.35, akt_mittel_min: 40 + w(i) * 3, akt_hoch_min: 10 };
+      rows[d] = Object.assign({}, od[d], { alkohol: false }); }
+    for (let i = 1; i < 90; i++) { const d = addDays(T, -i), nx = addDays(d, 1); if (i % 3 === 0) { rows[d].alkohol = true; od[nx].nadir_h += 1.5; od[nx].nadir_anteil = 0.6; } }
+    for (let i = 3; i < 90; i += 7) { const d = addDays(T, -i); rows[d].kraft = true; od[addDays(d, 1)].hrv = 40; od[addDays(d, 2)].hrv = 45; }
+    const nt = tfNight(od, rows, T, 90), al = nt.fakt.find(f => f.k === 'alkohol');
+    t('Oura tief: Alkohol verschiebt den Tiefpunkt deutlich nach hinten', al && al.clear && Math.round(al.diff * 60) === 90 && nt.fakt[0].k === 'alkohol' && nt.median_h != null, JSON.stringify(nt.fakt));
+    const rh = tfRhythm(od, T, 7.5);
+    t('Oura tief: Social Jetlag 1 h, Schlafschuld, bestes Bettzeit-Fenster 22:30', rh.jetlag_min === 60 && rh.schuld_h > 6 && rh.schuld_h < 8 && rh.best && rh.best.von === 1350 && rh.best.clear && hmOfMin(rh.best.von) === '22:30' && rh.sdBett === 31, JSON.stringify([rh.jetlag_min, rh.schuld_h, rh.best, rh.sdBett]));
+    const ld = tfLoadStats(od, rows, T), kr = ld.byType.find(x => x.typ === 'Kraft');
+    t('Oura tief: Last 7/28 und HRV-Erholung nach Kraft (3 Nächte)', ld.acwr > 0.8 && ld.acwr < 1.3 && kr && kr.n >= 10 && kr.n1 < -10 && kr.n2 < 0 && kr.recMed === 3 && tfAcwrTxt(1.6) === 'deutlich mehr als gewohnt', JSON.stringify([ld.acwr, kr]));
+    const tx = tfText(nt, rh, ld, T), tj = JSON.parse(tx.split('OURA-TIEF-JSON-START\n')[1].split('\nOURA-TIEF-JSON-ENDE')[0]);
+    t('Oura tief: Text für den Chat', tx.startsWith('OURA-TIEF bis 2026-12-01') && tx.includes('Social Jetlag 60 min') && tj.rhythmus.bestes_fenster === '22:30' && tj.erholung.some(x => x.typ === 'Kraft' && x.naechte_bis_basis === 3) && tj.nadir_faktoren[0].k === 'alkohol', tx.slice(0, 300));
+    t('Oura tief: zu wenige Daten = keine Aussage', tfNight({}, {}, T).last === null && tfRhythm({}, T, 7.5).schuld_h === undefined && tfLoadStats({}, {}, T).acwr === undefined && tfLoadStats({}, {}, T).byType.length === 0);
+    const svO = db.oura.days, svK = db.ouraK; db.oura.days = od; db.ouraK = { [T]: kc, [addDays(T, -1)]: kc, [addDays(T, -2)]: kc };
+    viewTief(); const html = view.innerHTML;
+    db.oura.days = svO; db.ouraK = svK;
+    t('Oura tief: Ansicht zeichnet alle drei Teile', html.includes('Nachtkurven') && html.includes('Schlafrhythmus') && html.includes('Trainingslast') && html.includes('<svg') && html.includes('Alkohol'), html.length); }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };

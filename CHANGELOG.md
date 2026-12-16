@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.17 (code 37) – 2026-12-16
+
+**Oura tief** (neue Ansicht, Startseite → „Oura tief“, auch über „Oura tief ›“ auf der Oura-Karte). Tiefer als die Oura-App, nur aus Daniels eigenen Daten:
+- **Nachtkurven** (`ouraCurves`, `tfNight`, `tfAvgCurve`, `tfCurveSvg`): Puls-Tiefpunkt der letzten Nacht (Uhrzeit, Stunden nach dem Zubettgehen, Anteil der Nacht), HRV zweite gegen erste Nachthälfte, Median der letzten 30 Nächte, Puls- und HRV-Kurve der Nacht gegen die mittlere Kurve. „Was verschiebt deinen Tiefpunkt?“: Abende mit/ohne Alkohol, später Mahlzeit, spätem Training, Stress, Arbeit nach 19 Uhr, Handy nach 23 Uhr, Kaffee ab 14 Uhr (je Seite ≥ 5 Abende, farbig ab 30 min und Welch-t ≥ 2), als Zusammenhang gekennzeichnet. `ouraDays` speichert dazu `nadir_h`, `nadir_zeit`, `hrv_anstieg`; die 30-min-Kurven liegen in `healthlog.ouratief.v1` (150 Tage).
+- **Schlafrhythmus** (`tfRhythm`): Werktag gegen Wochenende (Bett, Aufwachen, Schlafmitte, Dauer; 28 Nächte), Social Jetlag, Regelmäßigkeit (Streuung von Bett- und Aufstehzeit, 14 Nächte), Schlafschuld der letzten 14 Nächte mit wählbarem Bedarf (7–8,5 h, Einstellung `schlafBedarf`), Bettzeit-Fenster à 30 min mit Readiness/Schlaf/HRV der Nacht danach (120 Nächte, je ≥ 5 Nächte; bestes Fenster nur ab 3 Punkten Vorsprung hervorgehoben).
+- **Trainingslast & Erholung** (`tfLoad`, `tfLoadStats`): Belastung je Tag = mittlere + 2× hohe Aktivitätsminuten (Oura `daily_activity`, neu `akt_mittel_min`/`akt_hoch_min`), Verhältnis 7 zu 28 Tagen mit Einordnung nach Gabbett (2016). HRV-Erholung nach harten Tagen je Art (Kraft, 4x4, Padel aus HealthLog/Gym-Coach, Oura-Training „hard“ ≥ 20 min, ≥ 30 min hohe Aktivität): Abweichung in Nacht 1–3 gegen die 7 Nächte davor, Median der Nächte bis zurück auf ≥ −5 %.
+- Oura-Abruf holt jetzt auch `workout` (Java `ENDPOINTS`, Scope war schon freigegeben; je Tag `wo_min`, `wo_hart_min`, `wo_art`). Nach dem Update einmal 120 Tage neu, damit Kurven rückwirkend da sind (`db.oura.tief`); bis das geklappt hat, wartet der automatische Abruf nur 15 statt 120 min.
+- „Für Health-OS kopieren“ liefert den Block OURA-TIEF + OURA-TIEF-JSON (Skills kennen ihn noch nicht; Claude liest ihn frei). Der OURA-Block im Tagesbericht bleibt unverändert.
+- Selbsttest 150/150, im Browser mit erfundenen 120 Nächten angesehen. Am Gerät ungetestet (echte Kurven, Workout-Endpunkt).
+
 ## 2.16.1 (code 36) – 2026-12-16
 
 - „Was bringt mir guten Schlaf?“: Ist eine Gewohnheit bei einem Wert deutlich besser und bei einem anderen deutlich schlechter (am Gerät gesehen: früher ins Bett = +36 min Schlaf, aber +9 min Einschlafen), heißt sie jetzt „gemischt“ statt „deutlich“ und landet nicht im Wochen-Muster (`sbRank` → `mixed`). Selbsttest 142/142.
