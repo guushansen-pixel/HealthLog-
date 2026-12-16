@@ -2449,11 +2449,14 @@ function sbRank(rows, to, win) {
     const cells = outs.map(o => sbCell(sbPairs(rows, h, o, dates), o)).filter(Boolean);
     if (!cells.length) continue;
     const score = mean(cells.map(c => c.d)), side = score >= 0 ? 1 : -1;
-    const strong = cells.some(c => Math.sign(c.d) === side && Math.abs(c.diff) >= c.noise && Math.abs(c.t) >= 2);
+    const clear = c => Math.abs(c.diff) >= c.noise && Math.abs(c.t) >= 2;
+    // 2.16.1: deutlich in beide Richtungen (z. B. frueher ins Bett: mehr Schlaf, aber laenger wach liegen) = gemischt, nicht deutlich
+    const mixed = cells.some(c => Math.sign(c.d) === side && clear(c)) && cells.some(c => Math.sign(c.d) === -side && clear(c));
+    const strong = !mixed && cells.some(c => Math.sign(c.d) === side && clear(c));
     const halfScore = ds => { const cs = outs.map(o => { const p = sbPairs(rows, h, o, ds); if (p.yes.length < 4 || p.no.length < 4) return null;
       return (mean(p.yes) - mean(p.no)) / (Math.sqrt((sd(p.yes) ** 2 + sd(p.no) ** 2) / 2) || 1) * o[2]; }).filter(v => v != null); return cs.length ? Math.sign(mean(cs)) : 0; };
     const a = halfScore(dates.filter(dt => dt < half)), b = halfScore(dates.filter(dt => dt >= half));
-    res.push({ h: h[0], label: h[1], side, score, cells, strong, stable: a !== 0 && a === side && b === side, nY: Math.max(...cells.map(c => c.nY)), nN: Math.max(...cells.map(c => c.nN)) });
+    res.push({ h: h[0], label: h[1], side, score, cells, strong, mixed, stable: a !== 0 && a === side && b === side, nY: Math.max(...cells.map(c => c.nY)), nN: Math.max(...cells.map(c => c.nN)) });
   }
   return res.sort((x, y) => Math.abs(y.score) - Math.abs(x.score));
 }
@@ -2463,16 +2466,16 @@ function sbCellTxt(c, side) {
   const num = c.k === 'schlaf_h' ? Math.round(v * 60) + ' min' : c.k === 'effizienz' ? f1(v) + ' %' : c.k === 'latenz_min' ? Math.round(v) + ' min' : c.k === 'hrv' ? f1(v) + ' ms' : f1(v);
   return sh + ' ' + (v > 0 ? '+' : v < 0 ? '−' : '±') + String(num).replace('-', '').replace('.', ',');
 }
-function sbLine(r) { return sbName(r) + ': ' + r.cells.map(c => sbCellTxt(c, r.side)).join(', ') + ' (n ' + r.nY + '/' + r.nN + (r.strong ? ', deutlich' : ', schwach') + (r.stable ? ', stabil' : '') + ')'; }
+function sbLine(r) { return sbName(r) + ': ' + r.cells.map(c => sbCellTxt(c, r.side)).join(', ') + ' (n ' + r.nY + '/' + r.nN + (r.strong ? ', deutlich' : r.mixed ? ', gemischt' : ', schwach') + (r.stable ? ', stabil' : '') + ')'; }
 function sbCard(rows) {
   const all = sbRank(rows), top = all.filter(r => Math.abs(r.score) >= 0.1).slice(0, 5);
   let h = '<div class="card"><h2>Was bringt mir guten Schlaf?</h2>';
   if (!top.length) return h + '<div class="muted small">Noch zu wenige Nächte: Je Gewohnheit braucht es mindestens ' + SB_MIN + ' Abende mit und ' + SB_MIN + ' ohne, dazu Oura-Werte der Nacht danach.' + (all.length ? ' Bisher reicht es nur für schwache Unterschiede.' : '') + '</div></div>';
   h += '<div class="muted small" style="margin-bottom:6px">Deine Top ' + top.length + ' aus den letzten ' + SB_WIN + ' Tagen: Abende, nach denen die Nacht besser war (HRV, Readiness, Schlafdauer, Einschlafdauer, Effizienz).</div>';
-  h += top.map((r, i) => '<div class="item" style="display:block"><div class="row"><b class="grow">' + (i + 1) + '. ' + esc(sbName(r)) + '</b><span class="small ' + (r.strong ? 'good' : 'muted') + '">' + (r.strong ? 'deutlich' : 'schwach') + (r.stable ? ' · stabil' : '') + '</span></div>' +
+  h += top.map((r, i) => '<div class="item" style="display:block"><div class="row"><b class="grow">' + (i + 1) + '. ' + esc(sbName(r)) + '</b><span class="small ' + (r.strong ? 'good' : r.mixed ? 'bad' : 'muted') + '">' + (r.strong ? 'deutlich' : r.mixed ? 'gemischt' : 'schwach') + (r.stable ? ' · stabil' : '') + '</span></div>' +
     '<div class="small">' + r.cells.map(c => { const g = c.d * r.side; return '<span class="' + (Math.abs(c.diff) >= c.noise && Math.abs(c.t) >= 2 ? (g > 0 ? 'good' : 'bad') : 'muted') + '">' + esc(sbCellTxt(c, r.side)) + '</span>'; }).join(' · ') + '</div>' +
     '<div class="row"><span class="muted small grow">' + r.nY + ' Abende mit, ' + r.nN + ' ohne</span><button class="ghost small" data-a="sbexp" data-v="' + esc(sbName(r)) + '">Als Experiment testen</button></div></div>').join('');
-  return h + '<div class="muted small" style="margin-top:6px">Zusammenhang, kein Beweis: Ob es wirklich wirkt, zeigt ein Experiment oder das Studienlabor. „deutlich“ = über der Rauschgrenze des Wochenchecks (3 Readiness, 4 ms HRV, 20 min Schlaf) und klar mehr als das übliche Schwanken; „stabil“ = in beiden Hälften des Zeitraums gleich. Sofa-Nächte und unvollständige Nächte zählen nicht.</div></div>';
+  return h + '<div class="muted small" style="margin-top:6px">Zusammenhang, kein Beweis: Ob es wirklich wirkt, zeigt ein Experiment oder das Studienlabor. „deutlich“ = über der Rauschgrenze des Wochenchecks (3 Readiness, 4 ms HRV, 20 min Schlaf) und klar mehr als das übliche Schwanken; „gemischt“ = deutlich besser bei einem Wert, deutlich schlechter bei einem anderen; „stabil“ = in beiden Hälften des Zeitraums gleich. Sofa-Nächte und unvollständige Nächte zählen nicht.</div></div>';
 }
 
 // Jahr: Felder zur Auswahl [key, Name, Richtung +1/-1/0, Einheit]; Gewohnheiten (ja/nein) kommen aus HABITS.
@@ -2992,7 +2995,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div><button class="block ghost" data-a="csv" style="margin-top:8px">Alle Tage als Tabelle (CSV)</button></div>' +
     remindCard() + ouraSettingsCard() + hcSettingsCard() + scSettingsCard() +
     '<div class="card"><h2>Diagnose</h2><button class="block" data-a="go" data-v="diag">Läuft alles?</button><div class="muted small" style="margin-top:6px">Oura, Hintergrundabruf, Freigaben, Lieferungen der anderen Apps und Sicherung auf einen Blick, auch als Text für Claude.</div></div>' +
-    '<div class="muted small">HealthLog v2.16 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.16.1 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -3471,7 +3474,7 @@ function diagCtx() {
   let kb = 0; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^healthlog\./.test(k)) kb += (localStorage.getItem(k) || '').length; } } catch (e) { /* egal */ }
   const st = ouraStatus(), sd = Object.keys(db.screen || {}).sort();
   let nano = null; try { nano = NATIVE ? HlNano.status() : null; } catch (e) { nano = null; }
-  return { now: Date.now(), version: '2.16', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
+  return { now: Date.now(), version: '2.16.1', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
     oura: { status: st, last: db.oura.last, bgAt: db.oura.bgAt, err: db.oura.err, gaps: db.oura.gaps || [], days: Object.keys(db.oura.days).length, todayOk: !!db.oura.days[today()] },
     screen: { granted: NATIVE ? scGranted() : null, lastDay: sd[sd.length - 1] || '' }, appsAt: (db.apps || {}).at,
     inbox: NATIVE ? inboxFor(today()) : {}, bkFolder: NATIVE ? bkFolder() : null, nano };
@@ -3942,6 +3945,10 @@ function hlTestsRun() {
     const rk = sbRank(sr, '2026-11-30', 180), al = rk.find(r => r.h === 'alkohol'), le = rk.find(r => r.h === 'lesen_ok');
     t('Schlaf-Treiber: ohne Alkohol und Lesen oben, deutlich und stabil', al && al.side === -1 && al.strong && al.stable && sbName(al) === 'Ohne: Alkohol' && le && le.side === 1 && le.strong && rk.indexOf(al) < 3 && rk.indexOf(le) < 3 &&
       sbCellTxt(le.cells.find(c => c.k === 'latenz_min'), 1) === 'Einschlafen −12 min' && sbCard(sr).includes('Ohne: Alkohol'), JSON.stringify(rk.slice(0, 3).map(r => [r.h, r.side, f1(r.score), r.strong, r.stable])));
+    { const mr = {}; for (let i = 0; i < 60; i++) mr[addDays('2026-12-01', -i)] = { schlaf_h: 6 + wig(i) / 20, latenz_min: 20 + wig(i + 3) };
+      for (let i = 1; i < 60; i++) { const dt = addDays('2026-12-01', -i), nx = mr[addDays(dt, 1)]; mr[dt].bett_spaet = i % 2 === 0; if (!mr[dt].bett_spaet) { nx.schlaf_h += 0.6; nx.latenz_min += 9; } }
+      const mb = sbRank(mr, '2026-11-30', 180).find(r => r.h === 'bett_spaet');
+      t('Schlaf-Treiber: mehr Schlaf, aber länger wach = gemischt, nicht deutlich, nicht im Wochen-Muster', mb && mb.mixed && !mb.strong && sbLine(mb).includes('gemischt') && !wkMuster(mr, '2026-11-30').some(r => r.h === 'bett_spaet'), mb && JSON.stringify([mb.side, mb.mixed, mb.strong])); }
     t('Schlaf-Treiber: unter 10 Nächten je Seite nichts', sbRank(Object.fromEntries(Object.entries(sr).slice(0, 15)), '2026-11-30', 180).length === 0 && sbCard({}).includes('Noch zu wenige'));
     // Wochencheck: Fitness-Programm (2x 4x4), Handy-Regel nur mit schlechteren Naechten
     const mo = wkMonday('2026-11-30'), wr = Object.assign({}, sr);

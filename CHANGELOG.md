@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.16.1 (code 36) – 2026-12-16
+
+- „Was bringt mir guten Schlaf?“: Ist eine Gewohnheit bei einem Wert deutlich besser und bei einem anderen deutlich schlechter (am Gerät gesehen: früher ins Bett = +36 min Schlaf, aber +9 min Einschlafen), heißt sie jetzt „gemischt“ statt „deutlich“ und landet nicht im Wochen-Muster (`sbRank` → `mixed`). Selbsttest 142/142.
+
 ## 2.16 (code 35) – 2026-12-16
 
 - **Experimente mit Einordnung** (`expJudge`, `EXP_NOISE`, `expSummary`/`expSummaryHtml`, `freshExp`, `EXP_TPL`): Jede Messgröße bekommt „messbar besser“, „messbar schlechter“, „im üblichen Schwanken“ oder „zu wenige Tage“. Verändert heißt: Unterschied über der Rauschgrenze des Wochenchecks (3 Readiness, 4 ms HRV, 20 min Schlaf; übrige Größen eigene vorsichtige Grenzen) und Welch-t ≥ 2, mind. 5 Tage je Seite. Unvollständige Oura-Nächte zählen nicht. Unter 70 % Umsetzung gibt es einen Hinweis. Vorlagen im Start-Dialog (Magnesium abends, Kein Kaffee ab 12 Uhr, Handy ab 22:30 raus, …). Nach dem Ende zeigt die Startseite 7 Tage lang eine Ergebnis-Karte (ausblendbar, Merker `seen`). EXPERIMENT-BILANZ: je Zeile die Einordnung, im JSON `einordnung` und `t`; der alte Hinweis „Oura bitte im Chat ergänzen“ ist weg, weil HealthLog Oura selbst abruft.
