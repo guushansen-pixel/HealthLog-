@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.16.1 (code 36) – 2026-12-16
+
+- „Was bringt mir guten Schlaf?“: Ist eine Gewohnheit bei einem Wert deutlich besser und bei einem anderen deutlich schlechter (am Gerät gesehen: früher ins Bett = +36 min Schlaf, aber +9 min Einschlafen), heißt sie jetzt „gemischt“ statt „deutlich“ und landet nicht im Wochen-Muster (`sbRank` → `mixed`). Selbsttest 142/142.
+
+## 2.16 (code 35) – 2026-12-16
+
+- **Experimente mit Einordnung** (`expJudge`, `EXP_NOISE`, `expSummary`/`expSummaryHtml`, `freshExp`, `EXP_TPL`): Jede Messgröße bekommt „messbar besser“, „messbar schlechter“, „im üblichen Schwanken“ oder „zu wenige Tage“. Verändert heißt: Unterschied über der Rauschgrenze des Wochenchecks (3 Readiness, 4 ms HRV, 20 min Schlaf; übrige Größen eigene vorsichtige Grenzen) und Welch-t ≥ 2, mind. 5 Tage je Seite. Unvollständige Oura-Nächte zählen nicht. Unter 70 % Umsetzung gibt es einen Hinweis. Vorlagen im Start-Dialog (Magnesium abends, Kein Kaffee ab 12 Uhr, Handy ab 22:30 raus, …). Nach dem Ende zeigt die Startseite 7 Tage lang eine Ergebnis-Karte (ausblendbar, Merker `seen`). EXPERIMENT-BILANZ: je Zeile die Einordnung, im JSON `einordnung` und `t`; der alte Hinweis „Oura bitte im Chat ergänzen“ ist weg, weil HealthLog Oura selbst abruft.
+- **Was bringt mir guten Schlaf?** („Was hilft?“, `sbRank`, `sbCard`, `SB_HABITS`): Die App sucht selbst, welche Abend-Gewohnheit mit einer besseren Nacht danach einhergeht (HRV, Readiness, Schlafdauer, Einschlafdauer, Effizienz), Top 5 aus 180 Tagen. Gewohnheiten, die schaden, erscheinen als „Ohne: …“. Mind. 10 Abende je Seite, „deutlich“ und „stabil“ (gleiche Richtung in beiden Hälften), Sofa- und unvollständige Nächte raus. `lesen_ok` wird richtig dem Vorabend zugeordnet. Knopf „Als Experiment testen“ füllt den Experiment-Dialog vor.
+- **Wochencheck vollständiger** (`viewWoche`, `wkText`): neuer Block MUSTER (Hypothesen) mit den höchstens 3 deutlichen Zusammenhängen aus 90 Tagen (`wkMuster`); Programm „Fitness“ setzt das 4x4-Soll auf 2× (`s.vierN`, `s.fitness`); Handy-Stellschraube nach der Skill-Regel (4 von 7 Abenden lang oder spät UND die Nächte danach in den eigenen Daten deutlich schlechter); Supps, Alkohol (Tage, Getränke), Wasser, Handy abends; Experiment mit bisherigem Effekt. Die KENNZAHLEN-Zeile bleibt unverändert.
+- **Fix: 4x4 von Hand zählt.** `dayRow` setzt `cardio_4x4`, wenn das Training „4x4“ ist. Vorher zählten Woche und Fitness-Programm nur 4x4 aus dem Gym-Coach.
+- **Selbsttest geschützt**: `hlTests` sichert db und alle `healthlog.*`-Einträge im Speicher und stellt sie in `finally` wieder her, auch wenn ein Test abbricht (Tests laufen jetzt in `hlTestsRun`). Selbsttest 141/141.
+
 ## 2.15 (code 34) – 2026-12-13
 
 Ideen aus vergleichbaren Apps (Bearable, Daylio, Visible, Guava, Exist). Alles nur Zahlen, keine Empfehlung.

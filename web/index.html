@@ -365,7 +365,7 @@ function dayRow(d, met, ziel) {
     const j = dayJson(d);
     for (const k in j) if (typeof j[k] === 'number' || typeof j[k] === 'boolean') r[k] = j[k];
     const t = d.training_typ;
-    if (t) { r.kraft = r.kraft || t === 'Tag A' || t === 'Tag B'; r.cardio = r.cardio || t === '4x4'; r.padel = t === 'Padel'; r.trainingsfrei = t === 'Ruhetag'; }
+    if (t) { r.kraft = r.kraft || t === 'Tag A' || t === 'Tag B'; r.cardio = r.cardio || t === '4x4'; if (t === '4x4') r.cardio_4x4 = true; /* 2.16: 4x4 von Hand zaehlt */ r.padel = t === 'Padel'; r.trainingsfrei = t === 'Ruhetag'; }
     if ((d.mahlzeiten || []).length) r.protein_ok = proteinSum(d) >= ziel;
     if (r.ballaststoffe_g != null) r.ballast_ok = r.ballaststoffe_g >= 30;
     if (isSet(d.koffein_zuletzt)) r.koffein_spaet = d.koffein_zuletzt >= '14:00';
@@ -422,23 +422,58 @@ function expStats(e, rows) {
   const run = per(e.start, e.days).filter(dt => dt <= today()), base = per(addDays(e.start, -e.days), e.days);
   const done = run.filter(dt => rows[dt] && rows[dt].experiment_ok === true).length;
   const marked = run.filter(dt => rows[dt] && rows[dt].experiment_ok !== undefined).length;
-  const vals = (dates, o) => dates.map(dt => rows[o[3] ? addDays(dt, o[3]) : dt]).map(r => r && r[o[0]]).filter(v => typeof v === 'number');
+  const vals = (dates, o) => dates.map(dt => rows[o[3] ? addDays(dt, o[3]) : dt]).filter(r => r && !(OURA_SLEEP.has(o[0]) && r.schlaf_unvollstaendig === true)).map(r => r[o[0]]).filter(v => typeof v === 'number');
   const outs = OUTCOMES.map(o => {
     const a = vals(base, o), b = vals(run, o);
-    return { k: o[0], label: o[1], unit: o[4], good: o[2], before: a.length ? mean(a) : null, during: b.length ? mean(b) : null, nBefore: a.length, nDuring: b.length };
+    return Object.assign({ k: o[0], label: o[1], unit: o[4], good: o[2], before: a.length ? mean(a) : null, during: b.length ? mean(b) : null, nBefore: a.length, nDuring: b.length }, expJudge(o, a, b));
   }).filter(x => x.nDuring > 0 || x.nBefore > 0);
-  return { daysRun: run.length, done, marked, end: addDays(e.start, e.days - 1), finished: addDays(e.start, e.days - 1) < today(), outs };
+  const st = { daysRun: run.length, done, marked, end: addDays(e.start, e.days - 1), finished: addDays(e.start, e.days - 1) < today(), outs };
+  st.lowDone = marked >= Math.min(5, run.length) && run.length >= 5 && done < 0.7 * run.length;
+  return st;
+}
+// Einordnung (seit 2.16): Rauschgrenzen aus dem Wochencheck-Skill (3 Readiness-Punkte, 4 ms HRV, 20 min Schlaf);
+// fuer die uebrigen Groessen eigene, vorsichtige Grenzen. Veraendert heisst: groesser als die Rauschgrenze UND
+// groesser als das Tag-zu-Tag-Schwanken erlaubt (Welch-t >= 2). Sonst „im üblichen Schwanken“.
+const EXP_NOISE = { readiness: 3, hrv: 4, schlaf_h: 1 / 3, latenz_min: 5, effizienz: 2, ruhepuls: 1.5, energie_n: 0.5, stress_n: 0.5, lab_rmssd: 8, lab_puls: 3,
+  lb_stimmung_m: 0.5, lb_energie_m: 0.5, lb_stimmung_a: 0.5, ellbogen_n: 1, lab_reaktion_ms: 20, krampf_nacht_pct: 15 };
+const OURA_SLEEP = new Set(['hrv', 'ruhepuls', 'latenz_min', 'effizienz', 'schlaf_h', 'readiness']);
+const EXP_MIN = 5;
+function welchT(a, b) { const se = Math.sqrt(sd(a) ** 2 / a.length + sd(b) ** 2 / b.length); return se > 0 ? (mean(b) - mean(a)) / se : (mean(b) === mean(a) ? 0 : Infinity * Math.sign(mean(b) - mean(a))); }
+/** a = vorher, b = waehrenddessen. verdict: besser / schlechter / rauschen / wenig (zu wenige Tage). */
+function expJudge(o, a, b) {
+  if (a.length < EXP_MIN || b.length < EXP_MIN) return { verdict: 'wenig', t: null };
+  const diff = mean(b) - mean(a), t = welchT(a, b), noise = EXP_NOISE[o[0]] || 0;
+  const verdict = Math.abs(diff) >= noise && Math.abs(t) >= 2 ? (Math.sign(diff) === o[2] ? 'besser' : 'schlechter') : 'rauschen';
+  return { verdict, t: Math.round(t * 10) / 10, noise };
+}
+const EXP_VERDICT = { besser: 'messbar besser', schlechter: 'messbar schlechter', rauschen: 'im üblichen Schwanken', wenig: 'zu wenige Tage' };
+/** Kurzes Ergebnis: {changed: [...], flat: [...], few: n}. Nur Groessen mit Wert auf beiden Seiten. */
+function expSummary(st) {
+  const ch = st.outs.filter(x => x.verdict === 'besser' || x.verdict === 'schlechter'), fl = st.outs.filter(x => x.verdict === 'rauschen');
+  return { changed: ch, flat: fl, few: st.outs.filter(x => x.verdict === 'wenig').length };
+}
+const expDiffTxt = x => { const dv = x.during - x.before, u = x.k === 'schlaf_h' ? ' min' : x.unit, v = x.k === 'schlaf_h' ? dv * 60 : dv; return (v > 0 ? '+' : '−') + f1(Math.abs(v)).replace('.', ',') + u; };
+function expSummaryHtml(st) {
+  const s = expSummary(st);
+  if (!s.changed.length && !s.flat.length) return '<div class="muted small">Noch zu wenige Tage mit Wert für eine Einordnung (mind. ' + EXP_MIN + ' je Seite).</div>';
+  let h = s.changed.length ? s.changed.map(x => '<div class="row"><span class="grow">' + esc(x.label) + '</span><b class="' + (x.verdict === 'besser' ? 'good' : 'bad') + '">' + expDiffTxt(x) + ' · ' + EXP_VERDICT[x.verdict] + '</b></div>').join('')
+    : '<div class="small">Keine Messgröße hat sich über das übliche Schwanken hinaus verändert.</div>';
+  if (s.flat.length) h += '<div class="muted small" style="margin-top:4px">Im üblichen Schwanken: ' + s.flat.map(x => esc(OUT_SHORT[x.k] || x.label)).join(', ') + '</div>';
+  if (st.lowDone) h += '<div class="small bad" style="margin-top:4px">Nur an ' + st.done + ' von ' + st.daysRun + ' Tagen umgesetzt – das Ergebnis sagt wenig über die Sache selbst.</div>';
+  return h;
 }
 const f1 = v => v == null ? '–' : (Math.round(v * 10) / 10).toString();
 function expText(e, st) {
   const L = ['EXPERIMENT-BILANZ ' + e.name, 'Zeitraum: ' + e.start + ' bis ' + st.end + ' (' + e.days + ' Tage' + (st.finished ? '' : ', läuft noch, Tag ' + st.daysRun) + ')',
     'Umgesetzt: ' + st.done + ' von ' + st.daysRun + ' Tagen' + (st.marked < st.daysRun ? ' (' + (st.daysRun - st.marked) + ' Tage ohne Angabe)' : ''),
     'Vergleich mit den ' + e.days + ' Tagen davor (Mittelwert, Tage mit Wert):'];
-  st.outs.forEach(x => L.push('- ' + x.label + ': vorher ' + f1(x.before) + ' (' + x.nBefore + ') → währenddessen ' + f1(x.during) + ' (' + x.nDuring + ')'));
+  st.outs.forEach(x => L.push('- ' + x.label + ': vorher ' + f1(x.before) + ' (' + x.nBefore + ') → währenddessen ' + f1(x.during) + ' (' + x.nDuring + ')' + (x.verdict ? ' · ' + EXP_VERDICT[x.verdict] : '')));
   if (e.ziel) L.push('Ziel laut Plan: ' + e.ziel);
+  L.push('Einordnung der App: verändert = Unterschied über der Rauschgrenze des Wochenchecks (3 Readiness, 4 ms HRV, 20 min Schlaf) und Welch-t ≥ 2; mind. ' + EXP_MIN + ' Tage je Seite.' +
+    (st.lowDone ? ' Achtung: nur an ' + st.done + ' von ' + st.daysRun + ' Tagen umgesetzt.' : ''));
   const j = { name: e.name, start: e.start, ende: st.end, tage: e.days, umgesetzt: st.done, tage_bisher: st.daysRun, werte: {} };
-  st.outs.forEach(x => { j.werte[x.k] = { vorher: x.before == null ? null : +f1(x.before), waehrend: x.during == null ? null : +f1(x.during), n_vorher: x.nBefore, n_waehrend: x.nDuring }; });
-  return L.join('\n') + '\nOura-Werte (Schlaf, HRV nachts) bitte im Chat ergänzen.\n\nEXPERIMENT-JSON-START\n' + JSON.stringify(j) + '\nEXPERIMENT-JSON-ENDE';
+  st.outs.forEach(x => { j.werte[x.k] = { vorher: x.before == null ? null : +f1(x.before), waehrend: x.during == null ? null : +f1(x.during), n_vorher: x.nBefore, n_waehrend: x.nDuring, einordnung: x.verdict, t: x.t }; });
+  return L.join('\n') + '\nOura-Werte stammen aus HealthLogs eigenem Abruf (Nacht nach dem Tag, unvollständige Nächte ausgeschlossen).\n\nEXPERIMENT-JSON-START\n' + JSON.stringify(j) + '\nEXPERIMENT-JSON-ENDE';
 }
 /** Vorschlag aus dem Wochencheck: {"healthos":"experiment","name":"…","tage":14,"ziel":"…"}. */
 function parseExpProposal(text) {
@@ -1007,22 +1042,44 @@ function publishHistorySoon() {
   histT = setTimeout(() => { try { archiveInbox(); kaStamp(); NATIVE.publishHistory(historyJson(inboxFor)); } catch (e) { /* naechstes Mal */ } }, 1500);
 }
 function activeExp() { return db.exps.find(e => !e.study && !e.closed && addDays(e.start, e.days - 1) >= today() && e.start <= today()) || null; }
+/** Gerade fertig gewordenes Experiment (Ende in den letzten 7 Tagen, Ergebnis noch nicht weggeklickt). */
+function freshExp(now) {
+  now = now || today();
+  return db.exps.find(e => !e.study && !e.seen && (!e.closed || e.closed >= addDays(e.start, e.days - 1)) && addDays(e.start, e.days - 1) < now && addDays(e.start, e.days + 6) >= now) || null;
+}
 function expHomeCard() {
-  const e = activeExp(); if (!e) return '';
-  const st = expStats(e, rowsAll(db.days, db.metrics, db.settings.ziel));
+  const e = activeExp();
+  if (!e) {
+    const f = freshExp(); if (!f) return '';
+    const st = expStats(f, rowsAll(db.days, db.metrics, db.settings.ziel));
+    return '<div class="card"><h2>Experiment fertig</h2><div><b>' + esc(f.name) + '</b> <span class="muted small">' + dLabel(f.start) + ' – ' + dLabel(st.end) + ' · umgesetzt ' + st.done + '/' + st.daysRun + '</span></div>' +
+      '<div class="small" style="margin-top:6px">' + expSummaryHtml(st) + '</div>' +
+      '<div class="muted small" style="margin-top:4px">Verglichen mit den ' + f.days + ' Tagen davor. Behalten, verwerfen oder verlängern entscheidet der Wochencheck.</div>' +
+      '<div class="row" style="margin-top:8px"><button class="grow" data-a="expcopy" data-v="' + f.id + '">Bilanz für Claude kopieren</button><button class="ghost" data-a="expseen" data-v="' + f.id + '">Ausblenden</button></div></div>';
+  }
+  const st = expStats(e, rowsAll(db.days, db.metrics, db.settings.ziel)), sm = expSummary(st);
   return '<div class="card"><h2>Experiment · Tag ' + st.daysRun + ' von ' + e.days + '</h2><div><b>' + esc(e.name) + '</b></div>' +
     '<div class="muted small">Umgesetzt an ' + st.done + ' von ' + st.daysRun + ' Tagen. Abhaken oben mit „Experiment umgesetzt“.</div>' +
+    (sm.changed.length ? '<div class="small" style="margin-top:4px">Bisher verändert: ' + sm.changed.map(x => '<span class="' + (x.verdict === 'besser' ? 'good' : 'bad') + '">' + esc(OUT_SHORT[x.k] || x.label) + ' ' + expDiffTxt(x) + '</span>').join(', ') + '</div>' : '') +
     '<button class="block ghost small" data-a="go" data-v="insights">Zwischenstand ansehen</button></div>';
 }
+// Vorlagen fuer den Start (seit 2.16): nur Namen und Dauer, keine Empfehlung. ziel = worauf HealthLog schaut.
+const EXP_TPL = [['Magnesium abends', 14, 'Schlaf, HRV, Readiness, Einschlafdauer'], ['Kein Kaffee ab 12 Uhr', 14, 'Einschlafdauer, Schlaf, HRV'],
+  ['Handy ab 22:30 raus', 14, 'Einschlafdauer, Schlaf, Effizienz'], ['Lesen vor dem Schlafen', 14, 'Einschlafdauer, Schlaf'],
+  ['Letzte Mahlzeit vor 19 Uhr', 14, 'HRV, Ruhepuls, Schlaf'], ['Kein Alkohol', 14, 'HRV, Ruhepuls, Readiness'], ['Bett bis 23:00', 14, 'Schlaf, Readiness, Energie']];
 function expDialog(pre) {
   const p = pre || { name: '', days: 14, ziel: '' };
   openModal('<h3>Neues Experiment</h3><div class="muted small">Eine Sache eine Zeit lang bewusst tun. HealthLog vergleicht danach mit den Tagen davor.</div>' +
-    '<label class="f">Was probierst du?</label><input type="text" id="x-name" placeholder="z. B. Atmen vor dem Schlafen" value="' + esc(p.name) + '">' +
+    '<label class="f">Was probierst du?</label><div class="chips" id="x-tpl">' + EXP_TPL.map((x, i) => '<button class="chip' + (x[0] === p.name ? ' on' : '') + '" data-i="' + i + '">' + esc(x[0]) + '</button>').join('') + '</div>' +
+    '<input type="text" id="x-name" placeholder="oder selbst: z. B. Atmen vor dem Schlafen" value="' + esc(p.name) + '">' +
     '<label class="f">Wie lange?</label><div class="chips" id="x-days">' + [7, 14, 21, 28].map(n => '<button class="chip num' + (n === p.days ? ' on' : '') + '" data-d="' + n + '">' + n + ' Tage</button>').join('') + '</div>' +
     '<label class="f">Worauf achtest du? (optional)</label><input type="text" id="x-ziel" placeholder="z. B. Energie morgens, HRV" value="' + esc(p.ziel) + '">' +
     '<label class="f">oder Vorschlag aus dem Wochencheck einfügen</label><textarea class="mono" id="x-paste" placeholder=\'{"healthos":"experiment", …}\'></textarea>' +
     '<div id="x-msg" class="small bad"></div><div class="btns"><button class="ghost" id="x-x">Abbrechen</button><button class="primary" id="x-ok">Ab heute starten</button></div>', m => {
     let days = p.days;
+    m.querySelector('#x-tpl').onclick = ev => { const b = ev.target.closest('[data-i]'); if (!b) return; const x = EXP_TPL[+b.dataset.i];
+      m.querySelector('#x-name').value = x[0]; m.querySelector('#x-ziel').value = x[2]; days = x[1];
+      m.querySelectorAll('#x-tpl .chip').forEach(c => c.classList.toggle('on', c === b)); m.querySelectorAll('#x-days .chip').forEach(c => c.classList.toggle('on', +c.dataset.d === days)); };
     m.querySelector('#x-days').onclick = ev => { const b = ev.target.closest('[data-d]'); if (!b) return; days = +b.dataset.d; m.querySelectorAll('#x-days .chip').forEach(x => x.classList.toggle('on', x === b)); };
     m.querySelector('#x-paste').oninput = ev => { const pr = parseExpProposal(ev.target.value); if (pr) { closeModal(); expDialog(pr); } };
     m.querySelector('#x-x').onclick = closeModal;
@@ -1393,6 +1450,8 @@ const ACT = {
     copyText(stText(e, st), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; });
   },
   expend(v) { const e = db.exps.find(x => String(x.id) === v); if (e) { e.closed = today(); e.days = Math.max(1, Math.round((new Date(today() + 'T12:00') - new Date(e.start + 'T12:00')) / 864e5) + 1); saveExps(); } render('insights'); },
+  expseen(v) { const e = db.exps.find(x => String(x.id) === v); if (e) { e.seen = today(); saveExps(); } render('home'); },
+  sbexp(v) { expDialog({ name: String(v || '').slice(0, 80), days: 14, ziel: 'Schlaf, HRV, Readiness, Einschlafdauer' }); },
   expcopy(v, el) {
     const e = db.exps.find(x => String(x.id) === v); if (!e) return;
     copyText(expText(e, expStats(e, rowsAll(db.days, db.metrics, db.settings.ziel))), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; });
@@ -2106,6 +2165,12 @@ function wkStats(mo, rows) {
   s.arbeitsende = av(ae); s.arbeitAbends = cnt('abends_gearbeitet', workdays); s.meTime = av(col('me_time_min')); s.stress = av(col('stress_n'));
   s.meditation = cnt('meditation_ok'); s.lesen = cnt('lesen_ok'); s.ballast = av(col('ballaststoffe_g')); s.fett = cnt('fett_tag'); s.floh = cnt('flohsamen');
   s.seh = ds.filter(dt => num(dt, 'sehkraft_min') > 0).length;
+  // seit 2.16: Zaehler fuer Fitness-Programm, Supps, Alkohol, Wasser, Handy am Abend
+  s.vierN = ds.filter(dt => rows[dt] && (rows[dt].cardio_4x4 === true || rows[dt].training_typ === '4x4')).length;
+  s.fitness = (db.kalter.progs || []).some(x => x.prog === 'fitness' && x.start <= s.so && jwEnd(x) >= s.mo && (!x.closed || x.closed >= s.mo));
+  s.supps = cnt('supps_ok'); s.alkTage = cnt('alkohol'); const ag = col('alkohol_getraenke'); s.alkGetr = ag.length ? ag.reduce((a, b) => a + b, 0) : null;
+  const wl = col('wasser_l'); s.wasser = wl.length >= 4 ? mean(wl) : null;
+  s.handyN = ds.filter(dt => rows[dt] && rows[dt].handy_abend_min != null).length; s.handyLang = cnt('handy_abend'); s.handySpaet = cnt('handy_spaet');
   return s;
 }
 function wkLine(s) {
@@ -2120,7 +2185,8 @@ function wkPlan(s, prev) {
   const P = [];
   P.push({ ok: s.eintr >= 4, label: 'Tage erfasst', wert: s.eintr + '/7', soll: 'mind. 4' });
   P.push({ ok: s.kraft >= 2, label: 'Krafttraining', wert: s.kraft + '/2', soll: '2' });
-  P.push({ ok: s.vier, label: 'Norwegian 4x4', wert: s.vier ? 'ja' : 'nein' + (prev && !prev.vier ? ' (2. Woche)' : ''), soll: '1×' });
+  if (s.fitness) P.push({ ok: s.vierN >= 2, label: 'Norwegian 4x4 (Programm Fitness)', wert: s.vierN + '/2', soll: '2×' });
+  else P.push({ ok: s.vier, label: 'Norwegian 4x4', wert: s.vier ? 'ja' : 'nein' + (prev && !prev.vier ? ' (2. Woche)' : ''), soll: '1×' });
   P.push({ ok: s.padel >= 1 && s.padel <= 2 ? true : s.padel === 0 ? null : false, label: 'Padel', wert: String(s.padel), soll: '1–2' });
   P.push({ ok: s.pFehl === 0 && s.pTage > 0 ? true : s.pTage + s.pFehl === 0 ? null : false, label: 'Protein ab Untergrenze', wert: s.pTage + '/' + (s.pTage + s.pFehl), soll: 'jeden Tag' });
   P.push({ ok: s.floh === 7, label: 'Flohsamen', wert: s.floh + '/7', soll: '7/7' });
@@ -2130,11 +2196,16 @@ function wkPlan(s, prev) {
   return P;
 }
 /** Stellschrauben nach den Regeln des Wochenchecks, wichtigste zuerst, hoechstens drei. */
-function wkLevers(s, prev) {
+function wkLevers(s, prev, rank) {
   const L = [];
   if (s.eintr < 4) L.push({ k: 'eintr', t: 'Mehr Tage erfassen', w: 'Nur ' + s.eintr + ' von 7 Tagen – darunter ist jeder Vergleich unsicher.' });
   if (!s.vier && prev && !prev.vier) L.push({ k: '4x4', t: '4x4 fest einplanen', w: 'Zwei Wochen in Folge ohne 4x4 – laut Plan die wichtigste Ausdauer-Kennzahl.' });
   if (s.schlafArbeit != null && s.schlafArbeit < 6.3) L.push({ k: 'bett', t: 'Bettzeit an Arbeitsabenden vorziehen', w: 'Ø ' + deN(s.schlafArbeit, 1) + ' h vor Arbeitstagen, Ziel 6,3–6,5 h; die Bettzeit ist der einzige Hebel.' });
+  // Handy (Skill, Bildschirmzeit): 4 von 7 Abenden lang oder spaet UND die Naechte danach in den eigenen Daten schlechter (je Seite >= 10)
+  if (rank && (s.handyLang >= 4 || s.handySpaet >= 4)) {
+    const r = rank.find(x => (x.h === 'handy_abend' || x.h === 'handy_spaet') && x.side < 0 && x.strong);
+    if (r) L.push({ k: 'handy', t: 'Handy ab 22:30 raus aus dem Schlafzimmer', w: (s.handyLang >= 4 ? s.handyLang + ' Abende ≥ 45 min' : s.handySpaet + ' Abende nach 23 Uhr') + '; nach solchen Abenden in deinen Daten: ' + r.cells.map(c => sbCellTxt(c, 1)).join(', ') + ' (n ' + r.nY + '/' + r.nN + '). Tausch, kein Verbot: handy_draussen.' });
+  }
   if (s.kraft < 2 && s.eintr >= 4) L.push({ k: 'kraft', t: 'Zweite Krafteinheit', w: s.kraft + ' von 2 Einheiten.' });
   if (s.pFehl >= 2) L.push({ k: 'protein', t: 'Protein-Untergrenze halten', w: s.pFehl + ' Tage unter ' + db.settings.ziel + ' g.' });
   if (s.floh < 7 && s.eintr >= 4) L.push({ k: 'floh', t: 'Flohsamen täglich', w: s.floh + ' von 7 – feste Kennzahl gegen das LDL.' });
@@ -2155,6 +2226,9 @@ function wkOutliers(mo) {
   }
   return out;
 }
+/** Muster (Hypothesen) fuer den Wochencheck: hoechstens 3 deutliche aus „Was bringt mir guten Schlaf?“, 90 Tage bis Sonntag. */
+const WK_MUSTER_WIN = 90;
+function wkMuster(rows, so) { return sbRank(rows, so, WK_MUSTER_WIN).filter(r => r.strong).slice(0, 3); }
 function wkText(mo) {
   const rows = rowsAll(db.days, db.metrics, db.settings.ziel), s = wkStats(mo, rows), p = wkStats(addDays(mo, -7), rows), pp = wkStats(addDays(mo, -14), rows);
   const L = ['WOCHENBILANZ KW ' + s.kw + ' (' + dLabel(s.mo).slice(3) + '–' + dLabel(s.so).slice(3) + ') · aus HealthLog'];
@@ -2162,13 +2236,20 @@ function wkText(mo) {
   L.push('', 'GEGEN DEN PLAN');
   wkPlan(s, p).forEach(x => L.push((x.ok === true ? '✓ ' : x.ok === false ? '✗ ' : '· ') + x.label + ': ' + x.wert + ' (Soll ' + x.soll + ')'));
   const o = wkOutliers(mo); if (o.length) { L.push('', 'AUSREISSER'); o.forEach(x => L.push(dLabel(x.date) + ': ' + x.t)); }
-  const lv = wkLevers(s, p); L.push('', 'STELLSCHRAUBEN-KANDIDATEN (nach den Regeln des Wochenchecks)');
+  L.push('', 'ERNÄHRUNG & MEHR', 'Supps ' + s.supps + '/7 · Alkohol ' + s.alkTage + ' Tage' + (s.alkGetr != null ? ' (' + s.alkGetr + ' Getränke)' : '') + (s.wasser != null ? ' · Wasser Ø ' + deN(s.wasser, 1) + ' l' : '') +
+    (s.handyN ? ' · Handy abends ≥ 45 min ' + s.handyLang + '/' + s.handyN + ', nach 23 Uhr ' + s.handySpaet + '/' + s.handyN : ''));
+  const mu = wkMuster(rows, s.so);
+  L.push('', 'MUSTER (Hypothesen; letzte ' + WK_MUSTER_WIN + ' Tage, je Seite ≥ ' + SB_MIN + ' Nächte, Nacht nach dem Abend)');
+  if (mu.length) mu.forEach(r => L.push('- ' + sbLine(r))); else L.push('- keins über der Rauschgrenze');
+  const lv = wkLevers(s, p, sbRank(rows, s.so, WK_MUSTER_WIN)); L.push('', 'STELLSCHRAUBEN-KANDIDATEN (nach den Regeln des Wochenchecks)');
   if (lv.length) lv.forEach(x => L.push('- ' + x.t + ': ' + x.w)); else L.push('- keine Regel greift');
   const jw = db.kalter.progs.filter(x => x.start <= s.so && jwEnd(x) >= s.mo && (!x.closed || x.closed >= s.mo));
   if (jw.length) { L.push('', 'JÜNGER WERDEN'); jw.forEach(x => { const d = jwDef(x), from = x.start > s.mo ? x.start : s.mo, n = Array.from({ length: 7 }, (_, i) => addDays(s.mo, i)).filter(dt => dt >= from && dt <= today() && ((x.done || {})[dt] || (d.auto && rows[dt] && d.auto(rows[dt])))).length; L.push(d.name + ': ' + n + ' von ' + d.perWeek + ' ' + d.unit + (x.start > s.mo ? ' (Start ' + dLabel(x.start) + ')' : '')); }); }
   { const sp = spWeek(mo); if (sp.bettN) L.push('', spText(sp)); }
   { apSync(); const a = apWeekLine(); if (a) L.push('', a); }
-  const ex = activeExp(); if (ex) { const st = expStats(ex, rows); L.push('', 'EXPERIMENT', ex.name + ': umgesetzt ' + st.done + ' von ' + st.daysRun + ' Tagen'); }
+  const ex = activeExp() || freshExp(addDays(s.so, 1));
+  if (ex) { const st = expStats(ex, rows), sm = expSummary(st); L.push('', 'EXPERIMENT', ex.name + (st.finished ? ' (fertig ' + dLabel(st.end) + ')' : '') + ': umgesetzt ' + st.done + ' von ' + st.daysRun + ' Tagen' +
+    (sm.changed.length ? '; verändert: ' + sm.changed.map(x => (OUT_SHORT[x.k] || x.label) + ' ' + expDiffTxt(x) + ' (' + x.verdict + ')').join(', ') : sm.flat.length ? '; nichts über das übliche Schwanken hinaus' : '; noch zu wenige Tage')); }
   L.push('', 'Vorvorwoche 4x4: ' + (pp.vier ? 'ja' : 'nein') + '. Muster, Progression und Entscheidung bitte im Wochencheck.');
   return L.join('\n');
 }
@@ -2221,10 +2302,21 @@ function viewWoche() {
     '<div class="muted small" style="margin-top:4px">Zielzeiten aus deinem Schlafplan vom 26.09. (Mo–Do und So bis 23:30, Fr/Sa bis 0:45; Sa auf bis 9:00, So bis 8:00), 15 bzw. 30 min Spielraum. Zeiten von Oura.</div></div>';
   h += '<div class="card"><h2>Ernährung & Kopf</h2>' + big('Protein Ø', s.protein, p.protein, ' g', 0, 0) + big('Ballaststoffe Ø', s.ballast, p.ballast, ' g', 0, 1) + big('Gewicht Ø', s.gewicht, p.gewicht, ' kg', 1, 0) +
     big('Stress Ø', s.stress, p.stress, '', 1, -1) + big('Me-Time Ø', s.meTime, p.meTime, ' min', 0, 0) +
-    '<div class="item"><div class="grow">Meditation · Lesen</div><b>' + s.meditation + '/7 · ' + s.lesen + '/7</b></div></div>';
+    '<div class="item"><div class="grow">Meditation · Lesen</div><b>' + s.meditation + '/7 · ' + s.lesen + '/7</b></div>' +
+    '<div class="item"><div class="grow">Supps</div><b>' + s.supps + '/7</b></div>' +
+    '<div class="item"><div class="grow">Alkohol' + (s.alkGetr != null ? '<div class="muted small">' + s.alkGetr + ' Getränke</div>' : '') + '</div><b>' + s.alkTage + ' Tage</b></div>' +
+    (s.wasser != null ? big('Wasser Ø', s.wasser, p.wasser, ' l', 1, 1) : '') +
+    (s.handyN ? '<div class="item"><div class="grow">Handy abends ≥ 45 min<div class="muted small">nach 23 Uhr ≥ 15 min: ' + s.handySpaet + '</div></div><b>' + s.handyLang + '/' + s.handyN + '</b></div>' : '') + '</div>';
+  const mu = wkMuster(rows, s.so);
+  h += '<div class="card"><h2>Muster (Hypothesen)</h2>' + (mu.length ? mu.map(r => '<div class="item" style="display:block"><b>' + esc(sbName(r)) + '</b>' + (r.stable ? ' <span class="small good">stabil</span>' : '') +
+    '<div class="small">' + r.cells.map(c => esc(sbCellTxt(c, r.side))).join(' · ') + '</div><div class="muted small">' + r.nY + ' Abende mit, ' + r.nN + ' ohne</div></div>').join('')
+    : '<div class="muted small">Kein Zusammenhang über der Rauschgrenze.</div>') +
+    '<div class="muted small" style="margin-top:4px">Letzte ' + WK_MUSTER_WIN + ' Tage bis Sonntag, je Seite mindestens ' + SB_MIN + ' Nächte (Regel des Wochenchecks). Mehr unter „Was hilft?“.</div></div>';
+  const ex = activeExp() || freshExp(addDays(s.so, 1));
+  if (ex) { const st = expStats(ex, rows); h += '<div class="card"><h2>Experiment</h2><div><b>' + esc(ex.name) + '</b> <span class="muted small">umgesetzt ' + st.done + '/' + st.daysRun + (st.finished ? ' · fertig' : ' · läuft') + '</span></div><div class="small" style="margin-top:6px">' + expSummaryHtml(st) + '</div></div>'; }
   const o = wkOutliers(wkSel);
   if (o.length) h += '<div class="card"><h2>Ausreißer</h2>' + o.map(x => '<div class="item"><div class="grow">' + dLabel(x.date) + '</div><span class="small ' + (x.low ? 'bad' : 'good') + '">' + esc(x.t) + '</span></div>').join('') + '<div class="muted small" style="margin-top:4px">Nächte deutlich außerhalb deines eigenen Normalbands.</div></div>';
-  const lv = wkLevers(s, p);
+  const lv = wkLevers(s, p, sbRank(rows, s.so, WK_MUSTER_WIN));
   h += '<div class="card"><h2>Stellschrauben</h2>' + (lv.length ? lv.map((x, i) => '<div class="item" style="display:block"><b>' + (i + 1) + '. ' + esc(x.t) + '</b><div class="muted small">' + esc(x.w) + '</div></div>').join('') : '<div class="small good">Keine Regel aus deinem Wochencheck greift diese Woche.</div>') +
     '<div class="muted small" style="margin-top:6px">Nach den festen Regeln deines Wochenchecks (Plan-Stand Nov 2026), höchstens drei. Muster, Progression und Experimente bewertet weiter der Chat.</div>' +
     '<button class="block primary" data-a="wkcopy" style="margin-top:8px">Für den Wochencheck kopieren</button></div>';
@@ -2320,6 +2412,70 @@ function corrGridCard(rows, avail) {
     g.outs.map(o => '<th><span>' + esc(OUT_SHORT[o[0]] || o[1]) + '</span></th>').join('') + '</tr>';
   h += g.rows.map(r => '<tr><td class="cl">' + esc(r.label) + '</td>' + r.cells.map((c, i) => corrCell(c, g.outs[i])).join('') + '</tr>').join('');
   return h + '</table></div><div class="muted small" style="margin-top:6px">▲/▼: Wert an Tagen mit der Gewohnheit höher/niedriger. Grün: in die bessere Richtung, rot: in die schlechtere; kräftiger = deutlicher. · = kaum Unterschied, leer = zu wenige Tage. Tippen zeigt die Messgröße unten im Detail.</div></div>';
+}
+
+// ---------------------------------------------------------------- Was bringt mir guten Schlaf? (seit 2.16)
+// Sucht selbst: Welche Gewohnheit des Abends geht mit einer besseren Nacht danach einher (HRV, Readiness, Schlafdauer,
+// Einschlafdauer, Effizienz)? Je Gewohnheit der Mittelwert der Effektstaerken (Cohen d in Richtung „besser“), nur mit
+// mind. 10 Naechten je Seite (Regel des Wochenchecks). „deutlich“ = mind. eine Groesse ueber der Rauschgrenze und Welch-t >= 2,
+// „stabil“ = gleiche Richtung in der ersten und zweiten Haelfte des Zeitraums. Zusammenhang, kein Beweis.
+const SB_OUTS = ['hrv', 'readiness', 'schlaf_h', 'latenz_min', 'effizienz'], SB_MIN = 10, SB_WIN = 180;
+const SB_SKIP = new Set(['experiment_ok', 'sofa_eingenickt', 'trainingsfrei']);
+// [key, Name, (rows, dt) -> true/false/undefined fuer den Abend dt]; lesen_ok steht im Eintrag des Folgetags (= Vorabend)
+const SB_HABITS = HABITS.filter(h => !SB_SKIP.has(h[0])).map(h => h[0] === 'lesen_ok' ? ['lesen_ok', 'Abends gelesen', (rows, dt) => { const n = rows[addDays(dt, 1)]; return n && n.lesen_ok; }]
+  : [h[0], h[1], (rows, dt) => rows[dt] ? h[2](rows[dt]) : undefined]);
+function sbPairs(rows, h, o, dates) {
+  const yes = [], no = [];
+  for (const dt of dates) {
+    const v = h[2](rows, dt); if (v !== true && v !== false) continue;
+    if (rows[dt] && rows[dt].sofa_eingenickt === true) continue;   // Sofa-Naechte verfaelschen Oura (Skill)
+    const n = rows[addDays(dt, 1)]; if (!n || n.schlaf_unvollstaendig === true || typeof n[o[0]] !== 'number') continue;
+    (v ? yes : no).push(n[o[0]]);
+  }
+  return { yes, no };
+}
+function sbCell(p, o) {
+  if (p.yes.length < SB_MIN || p.no.length < SB_MIN) return null;
+  const diff = mean(p.yes) - mean(p.no), s = Math.sqrt((sd(p.yes) ** 2 + sd(p.no) ** 2) / 2) || 1, t = welchT(p.no, p.yes);
+  return { k: o[0], diff, d: diff / s * o[2], t, noise: EXP_NOISE[o[0]] || 0, nY: p.yes.length, nN: p.no.length };
+}
+/** Rangliste bis zum Tag to (einschliesslich, Abende), Fenster win Tage. [{h, label, side: +1 tun / -1 lassen, score, cells, strong, stable, nY, nN}] */
+function sbRank(rows, to, win) {
+  to = to || addDays(today(), -1); win = win || SB_WIN;
+  const outs = SB_OUTS.map(k => OUTCOMES.find(o => o[0] === k)).filter(Boolean);
+  const dates = Object.keys(rows).filter(dt => dt <= to && dt > addDays(to, -win)).sort(), half = dates[Math.floor(dates.length / 2)];
+  const res = [];
+  for (const h of SB_HABITS) {
+    const cells = outs.map(o => sbCell(sbPairs(rows, h, o, dates), o)).filter(Boolean);
+    if (!cells.length) continue;
+    const score = mean(cells.map(c => c.d)), side = score >= 0 ? 1 : -1;
+    const clear = c => Math.abs(c.diff) >= c.noise && Math.abs(c.t) >= 2;
+    // 2.16.1: deutlich in beide Richtungen (z. B. frueher ins Bett: mehr Schlaf, aber laenger wach liegen) = gemischt, nicht deutlich
+    const mixed = cells.some(c => Math.sign(c.d) === side && clear(c)) && cells.some(c => Math.sign(c.d) === -side && clear(c));
+    const strong = !mixed && cells.some(c => Math.sign(c.d) === side && clear(c));
+    const halfScore = ds => { const cs = outs.map(o => { const p = sbPairs(rows, h, o, ds); if (p.yes.length < 4 || p.no.length < 4) return null;
+      return (mean(p.yes) - mean(p.no)) / (Math.sqrt((sd(p.yes) ** 2 + sd(p.no) ** 2) / 2) || 1) * o[2]; }).filter(v => v != null); return cs.length ? Math.sign(mean(cs)) : 0; };
+    const a = halfScore(dates.filter(dt => dt < half)), b = halfScore(dates.filter(dt => dt >= half));
+    res.push({ h: h[0], label: h[1], side, score, cells, strong, mixed, stable: a !== 0 && a === side && b === side, nY: Math.max(...cells.map(c => c.nY)), nN: Math.max(...cells.map(c => c.nN)) });
+  }
+  return res.sort((x, y) => Math.abs(y.score) - Math.abs(x.score));
+}
+const sbName = r => r.side > 0 ? r.label : 'Ohne: ' + r.label;
+function sbCellTxt(c, side) {
+  const v = c.diff * side, sh = OUT_SHORT[c.k] || c.k;
+  const num = c.k === 'schlaf_h' ? Math.round(v * 60) + ' min' : c.k === 'effizienz' ? f1(v) + ' %' : c.k === 'latenz_min' ? Math.round(v) + ' min' : c.k === 'hrv' ? f1(v) + ' ms' : f1(v);
+  return sh + ' ' + (v > 0 ? '+' : v < 0 ? '−' : '±') + String(num).replace('-', '').replace('.', ',');
+}
+function sbLine(r) { return sbName(r) + ': ' + r.cells.map(c => sbCellTxt(c, r.side)).join(', ') + ' (n ' + r.nY + '/' + r.nN + (r.strong ? ', deutlich' : r.mixed ? ', gemischt' : ', schwach') + (r.stable ? ', stabil' : '') + ')'; }
+function sbCard(rows) {
+  const all = sbRank(rows), top = all.filter(r => Math.abs(r.score) >= 0.1).slice(0, 5);
+  let h = '<div class="card"><h2>Was bringt mir guten Schlaf?</h2>';
+  if (!top.length) return h + '<div class="muted small">Noch zu wenige Nächte: Je Gewohnheit braucht es mindestens ' + SB_MIN + ' Abende mit und ' + SB_MIN + ' ohne, dazu Oura-Werte der Nacht danach.' + (all.length ? ' Bisher reicht es nur für schwache Unterschiede.' : '') + '</div></div>';
+  h += '<div class="muted small" style="margin-bottom:6px">Deine Top ' + top.length + ' aus den letzten ' + SB_WIN + ' Tagen: Abende, nach denen die Nacht besser war (HRV, Readiness, Schlafdauer, Einschlafdauer, Effizienz).</div>';
+  h += top.map((r, i) => '<div class="item" style="display:block"><div class="row"><b class="grow">' + (i + 1) + '. ' + esc(sbName(r)) + '</b><span class="small ' + (r.strong ? 'good' : r.mixed ? 'bad' : 'muted') + '">' + (r.strong ? 'deutlich' : r.mixed ? 'gemischt' : 'schwach') + (r.stable ? ' · stabil' : '') + '</span></div>' +
+    '<div class="small">' + r.cells.map(c => { const g = c.d * r.side; return '<span class="' + (Math.abs(c.diff) >= c.noise && Math.abs(c.t) >= 2 ? (g > 0 ? 'good' : 'bad') : 'muted') + '">' + esc(sbCellTxt(c, r.side)) + '</span>'; }).join(' · ') + '</div>' +
+    '<div class="row"><span class="muted small grow">' + r.nY + ' Abende mit, ' + r.nN + ' ohne</span><button class="ghost small" data-a="sbexp" data-v="' + esc(sbName(r)) + '">Als Experiment testen</button></div></div>').join('');
+  return h + '<div class="muted small" style="margin-top:6px">Zusammenhang, kein Beweis: Ob es wirklich wirkt, zeigt ein Experiment oder das Studienlabor. „deutlich“ = über der Rauschgrenze des Wochenchecks (3 Readiness, 4 ms HRV, 20 min Schlaf) und klar mehr als das übliche Schwanken; „gemischt“ = deutlich besser bei einem Wert, deutlich schlechter bei einem anderen; „stabil“ = in beiden Hälften des Zeitraums gleich. Sofa-Nächte und unvollständige Nächte zählen nicht.</div></div>';
 }
 
 // Jahr: Felder zur Auswahl [key, Name, Richtung +1/-1/0, Einheit]; Gewohnheiten (ja/nein) kommen aus HABITS.
@@ -2661,7 +2817,7 @@ VIEWS.home = () => {
       '<div class="item" data-a="meal" data-v="' + x.i + '"><span class="muted">' + esc(x.m.zeit) + '</span><div class="grow">' + esc(x.m.was) + '</div><b>' + (+x.m.protein_g) + ' g</b></div>').join('') + '</div>';
 
   if (cur === today()) h += jwHomeCard() + stHomeCard() + expHomeCard();
-  if (cur === today() && (wd(today()) === 0 || wd(today()) === 1)) { const mo = wd(today()) === 0 ? wkMonday(today()) : addDays(wkMonday(today()), -7), lv = wkLevers(wkStats(mo), wkStats(addDays(mo, -7)));
+  if (cur === today() && (wd(today()) === 0 || wd(today()) === 1)) { const mo = wd(today()) === 0 ? wkMonday(today()) : addDays(wkMonday(today()), -7), lv = wkLevers(wkStats(mo), wkStats(addDays(mo, -7)), sbRank(rowsAll(db.days, db.metrics, db.settings.ziel), addDays(mo, 6), WK_MUSTER_WIN));
     h += '<div class="card"><h2>Wochenbilanz KW ' + isoWeek(mo) + '</h2><div class="small">' + (lv.length ? lv.length + (lv.length === 1 ? ' Stellschraube' : ' Stellschrauben') + ': ' + esc(lv.map(x => x.t).join(' · ')) : 'Keine Regel aus dem Wochencheck greift.') + '</div><button class="block" data-a="wkopen" data-v="' + mo + '">Woche ansehen</button></div>'; }
   h += '<div class="card"><h2>Heute geklappt? (tippen: ja → nein → offen)</h2><div class="chips">' +
     FLAGS.map(f => chip((d[f[0]] === true ? '✓ ' : d[f[0]] === false ? '✗ ' : '') + f[1], d[f[0]] === true ? 'on' : d[f[0]] === false ? 'no' : '', 'flag', f[0])).join('') + '</div>' +
@@ -2710,10 +2866,10 @@ VIEWS.insights = () => {
     let x = '<div class="item" style="display:block"><div><b>' + esc(e.name) + '</b> <span class="muted small">' + dLabel(e.start) + ' – ' + dLabel(st.end) + (open ? ' · Tag ' + st.daysRun + '/' + e.days : e.closed && e.closed < st.end ? ' · vorzeitig beendet' : '') + '</span></div>' +
       (e.ziel ? '<div class="muted small">Achten auf: ' + esc(e.ziel) + '</div>' : '') +
       '<div class="small">Umgesetzt: ' + st.done + ' von ' + st.daysRun + ' Tagen</div>';
-    if (st.outs.length) x += '<div class="small" style="margin-top:6px">' + st.outs.map(o => {
-      const dv = o.before != null && o.during != null ? o.during - o.before : null, cls = dv == null || Math.abs(dv) < 0.05 ? 'muted' : Math.sign(dv) === o.good ? 'good' : 'bad';
-      return '<div class="row"><span class="grow">' + esc(o.label) + '</span><span class="' + cls + '">' + f1(o.before) + ' → ' + f1(o.during) + esc(o.unit) + '</span></div>';
-    }).join('') + '<div class="muted small" style="margin-top:4px">vorher = die ' + e.days + ' Tage davor</div></div>';
+    if (st.outs.length) x += '<div class="small" style="margin-top:6px"><div style="margin-bottom:6px">' + expSummaryHtml(st) + '</div>' + st.outs.map(o => {
+      const cls = o.verdict === 'besser' ? 'good' : o.verdict === 'schlechter' ? 'bad' : 'muted';
+      return '<div class="row"><span class="grow">' + esc(o.label) + '</span><span class="' + cls + '" title="' + esc(EXP_VERDICT[o.verdict] || '') + '">' + f1(o.before) + ' → ' + f1(o.during) + esc(o.unit) + (o.verdict === 'besser' || o.verdict === 'schlechter' ? ' ●' : '') + '</span></div>';
+    }).join('') + '<div class="muted small" style="margin-top:4px">vorher = die ' + e.days + ' Tage davor. ● = über das übliche Schwanken hinaus verändert (Rauschgrenze des Wochenchecks und Welch-t ≥ 2, mind. ' + EXP_MIN + ' Tage je Seite). Schlafwerte: die Nacht nach dem Tag.</div></div>';
     else x += '<div class="muted small">Noch keine Messwerte im Zeitraum.</div>';
     x += '<div class="row" style="margin-top:8px"><button class="grow" data-a="expcopy" data-v="' + e.id + '">Bilanz für Claude kopieren</button>' + (open ? '<button class="ghost" data-a="expend" data-v="' + e.id + '">Beenden</button>' : '') + '</div></div>';
     return x;
@@ -2728,6 +2884,7 @@ VIEWS.insights = () => {
   h += fcInsightsCard(rows);
   // Zusammenhaenge
   const avail = OUTCOMES.filter(o => dates.some(dt => typeof rows[dt][o[0]] === 'number'));
+  h += sbCard(rows);
   h += corrGridCard(rows, avail);
   h += '<div class="card"><h2>Was hängt zusammen?</h2>';
   if (!avail.length) h += '<div class="muted small">Noch keine Messwerte. Trag Energie oder Stress ein, oder miss morgens im Körper-Labor – nach ein paar Wochen steht hier, welche Tage sich unterscheiden.</div>';
@@ -2838,7 +2995,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div><button class="block ghost" data-a="csv" style="margin-top:8px">Alle Tage als Tabelle (CSV)</button></div>' +
     remindCard() + ouraSettingsCard() + hcSettingsCard() + scSettingsCard() +
     '<div class="card"><h2>Diagnose</h2><button class="block" data-a="go" data-v="diag">Läuft alles?</button><div class="muted small" style="margin-top:6px">Oura, Hintergrundabruf, Freigaben, Lieferungen der anderen Apps und Sicherung auf einen Blick, auch als Text für Claude.</div></div>' +
-    '<div class="muted small">HealthLog v2.15 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.16.1 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -3317,7 +3474,7 @@ function diagCtx() {
   let kb = 0; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^healthlog\./.test(k)) kb += (localStorage.getItem(k) || '').length; } } catch (e) { /* egal */ }
   const st = ouraStatus(), sd = Object.keys(db.screen || {}).sort();
   let nano = null; try { nano = NATIVE ? HlNano.status() : null; } catch (e) { nano = null; }
-  return { now: Date.now(), version: '2.15', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
+  return { now: Date.now(), version: '2.16.1', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
     oura: { status: st, last: db.oura.last, bgAt: db.oura.bgAt, err: db.oura.err, gaps: db.oura.gaps || [], days: Object.keys(db.oura.days).length, todayOk: !!db.oura.days[today()] },
     screen: { granted: NATIVE ? scGranted() : null, lastDay: sd[sd.length - 1] || '' }, appsAt: (db.apps || {}).at,
     inbox: NATIVE ? inboxFor(today()) : {}, bkFolder: NATIVE ? bkFolder() : null, nano };
@@ -3384,7 +3541,32 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------------------------------------------------------------- Selbsttest
+/** Selbsttest mit Schutz (seit 2.16): Einzeltests tauschen Teile von db und localStorage aus. Bricht einer
+ *  mittendrin ab, stellt finally alles wieder her - echte Daten werden nie mit Testdaten ueberschrieben. */
 function hlTests() {
+  const snap = {}, ls = {};
+  for (const k of Object.keys(db)) snap[k] = { ref: db[k], json: JSON.stringify(db[k]) };
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('healthlog.')) ls[k] = localStorage.getItem(k); }
+  const fails = new Set(saveFail);
+  let res;
+  try { res = hlTestsRun(); }
+  catch (e) { console.error('FAIL Selbsttest abgebrochen -> ' + (e && e.stack || e)); res = { ok: 0, fail: 1, error: String(e && e.message || e) }; }
+  finally {
+    for (const k of Object.keys(db)) if (!(k in snap)) delete db[k];
+    for (const k in snap) {
+      const o = snap[k].ref, v = snap[k].json === undefined ? undefined : JSON.parse(snap[k].json);
+      if (o && v && typeof o === 'object' && Array.isArray(o) === Array.isArray(v)) {   // gleiche Objekte behalten, Inhalt zurueck
+        if (Array.isArray(o)) o.splice(0, o.length, ...v); else { for (const x of Object.keys(o)) delete o[x]; Object.assign(o, v); }
+        db[k] = o;
+      } else db[k] = v;
+    }
+    for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith('healthlog.') && !(k in ls)) localStorage.removeItem(k); }
+    for (const k in ls) if (localStorage.getItem(k) !== ls[k]) localStorage.setItem(k, ls[k]);
+    saveFail.clear(); fails.forEach(k => saveFail.add(k));
+  }
+  return res;
+}
+function hlTestsRun() {
   let ok = 0, fail = 0;
   const t = (name, cond, info) => { if (cond) { ok++; console.log('OK   ' + name); } else { fail++; console.error('FAIL ' + name + (info !== undefined ? ' -> ' + info : '')); } };
   const full = { datum: '2026-11-13', mahlzeiten: [{ zeit: '19:00', was: 'Döner', protein_g: 40 }, { zeit: '12:15', was: 'Skyr-Bowl', protein_g: 83 }],
@@ -3740,6 +3922,44 @@ function hlTests() {
     t('Health Connect: Tage ersetzen, Gewicht nur in leere Tage der letzten 14', n === 3 && hd['2026-12-12'].schritte === 5000 && f.join() === '2026-12-11' && days['2026-12-10'].gewicht === 86 && days['2026-12-11'].gewicht === 85.2 && days['2026-12-11'].gewicht_hc === true && !('gewicht_hc' in dayJson(days['2026-12-11'])), f.join());
     const rw = rowsAll({}, {}, 135, { '2026-12-12': { schritte: 7000 } }, {}, hd);
     t('Health Connect: eigene Spalten, Oura-Schritte bleiben', rw['2026-12-12'].schritte === 7000 && rw['2026-12-12'].hc_schritte === 5000 && rw['2026-12-12'].hc_training_min === 60 && rw['2026-12-10'].hc_schritte === 9000, JSON.stringify(rw['2026-12-12'])); }
+  { // 2.16: Experiment-Einordnung, fertiges Experiment, Schlaf-Treiber, Wochencheck
+    const T = today(), st0 = addDays(T, -14), rr = {}, wig = i => [0, 2, -1, 1, -2, 0, 1][i % 7];
+    for (let i = 1; i <= 28; i++) { const dt = addDays(T, -i); rr[dt] = { hrv: (dt >= addDays(st0, 1) ? 53 : 45) + wig(i), readiness: 80 + wig(i + 3), experiment_ok: dt >= st0 ? true : undefined }; }
+    rr[addDays(T, -2)].schlaf_unvollstaendig = true; rr[addDays(T, -2)].hrv = 99;
+    rr[addDays(T, -3)].schlaf_h = 7; rr[addDays(T, -20)].schlaf_h = 6;
+    const e = { id: 7, name: 'Magnesium abends', start: st0, days: 14 }, es = expStats(e, rr), by = k => es.outs.find(x => x.k === k);
+    t('Experiment: HRV messbar besser, Readiness im Schwanken, Schlaf zu wenig, unvollständige Nacht raus', by('hrv').verdict === 'besser' && by('readiness').verdict === 'rauschen' && by('schlaf_h').verdict === 'wenig' && by('hrv').during < 60 && !es.lowDone,
+      JSON.stringify(es.outs.map(x => [x.k, x.verdict, x.t])));
+    const et = expText(e, es), ej = JSON.parse(et.split('EXPERIMENT-JSON-START\n')[1].split('\nEXPERIMENT-JSON-ENDE')[0]);
+    t('Experiment: Bilanz mit Einordnung, ohne alten Oura-Hinweis', ej.werte.hrv.einordnung === 'besser' && et.includes('· messbar besser') && !et.includes('bitte im Chat') && expSummaryHtml(es).includes('messbar besser'), et.slice(0, 200));
+    const lowE = expStats(e, Object.fromEntries(Object.entries(rr).map(([k, v]) => [k, Object.assign({}, v, { experiment_ok: v.experiment_ok ? k < addDays(st0, 4) : undefined })])));
+    t('Experiment: wenig umgesetzt wird genannt', lowE.lowDone && expSummaryHtml(lowE).includes('Nur an'), lowE.done);
+    db.exps = [{ id: 1, name: 'Fertig', start: addDays(T, -15), days: 14 }, { id: 2, name: 'Abgelöst', start: addDays(T, -20), days: 14, closed: addDays(T, -10) }, { id: 3, name: 'Alt', start: addDays(T, -40), days: 14 }];
+    const f1x = freshExp(); db.exps[0].seen = T; const f2x = freshExp();
+    t('Experiment fertig: zeigt das gerade beendete, nicht abgelöste oder alte, ausblendbar', f1x && f1x.id === 1 && f2x === null && freshExp(addDays(T, -1)) === null, f1x && f1x.name);
+    // Schlaf-Treiber: Alkohol (jeder 3. Abend) senkt HRV/Readiness der Nacht danach, Lesen (im Eintrag des Folgetags) verkuerzt das Einschlafen
+    const sr = {}; for (let i = 0; i < 90; i++) { const dt = addDays('2026-12-01', -i); sr[dt] = { hrv: 50 + wig(i), readiness: 80 + wig(i + 2), latenz_min: 25 + wig(i + 4), schlaf_h: 6.5, effizienz: 85 + wig(i + 1) }; }
+    for (let i = 1; i < 90; i++) { const dt = addDays('2026-12-01', -i), nx = sr[addDays(dt, 1)]; sr[dt].alkohol = i % 3 === 0; if (sr[dt].alkohol) { nx.hrv -= 9; nx.readiness -= 6; }
+      nx.lesen_ok = i % 2 === 0; if (nx.lesen_ok) nx.latenz_min -= 12; }
+    sr['2026-11-20'].sofa_eingenickt = true;
+    const rk = sbRank(sr, '2026-11-30', 180), al = rk.find(r => r.h === 'alkohol'), le = rk.find(r => r.h === 'lesen_ok');
+    t('Schlaf-Treiber: ohne Alkohol und Lesen oben, deutlich und stabil', al && al.side === -1 && al.strong && al.stable && sbName(al) === 'Ohne: Alkohol' && le && le.side === 1 && le.strong && rk.indexOf(al) < 3 && rk.indexOf(le) < 3 &&
+      sbCellTxt(le.cells.find(c => c.k === 'latenz_min'), 1) === 'Einschlafen −12 min' && sbCard(sr).includes('Ohne: Alkohol'), JSON.stringify(rk.slice(0, 3).map(r => [r.h, r.side, f1(r.score), r.strong, r.stable])));
+    { const mr = {}; for (let i = 0; i < 60; i++) mr[addDays('2026-12-01', -i)] = { schlaf_h: 6 + wig(i) / 20, latenz_min: 20 + wig(i + 3) };
+      for (let i = 1; i < 60; i++) { const dt = addDays('2026-12-01', -i), nx = mr[addDays(dt, 1)]; mr[dt].bett_spaet = i % 2 === 0; if (!mr[dt].bett_spaet) { nx.schlaf_h += 0.6; nx.latenz_min += 9; } }
+      const mb = sbRank(mr, '2026-11-30', 180).find(r => r.h === 'bett_spaet');
+      t('Schlaf-Treiber: mehr Schlaf, aber länger wach = gemischt, nicht deutlich, nicht im Wochen-Muster', mb && mb.mixed && !mb.strong && sbLine(mb).includes('gemischt') && !wkMuster(mr, '2026-11-30').some(r => r.h === 'bett_spaet'), mb && JSON.stringify([mb.side, mb.mixed, mb.strong])); }
+    t('Schlaf-Treiber: unter 10 Nächten je Seite nichts', sbRank(Object.fromEntries(Object.entries(sr).slice(0, 15)), '2026-11-30', 180).length === 0 && sbCard({}).includes('Noch zu wenige'));
+    // Wochencheck: Fitness-Programm (2x 4x4), Handy-Regel nur mit schlechteren Naechten
+    const mo = wkMonday('2026-11-30'), wr = Object.assign({}, sr);
+    for (let i = 0; i < 7; i++) { const dt = addDays(mo, i); wr[dt] = Object.assign({}, wr[dt], { handy_abend: i < 5, handy_abend_min: i < 5 ? 60 : 10, training_typ: i === 1 ? '4x4' : undefined }); }
+    db.kalter.progs = [{ prog: 'fitness', start: addDays(mo, -7) }];
+    const ws = wkStats(mo, wr), pl = wkPlan(ws, null).find(x => /4x4/.test(x.label));
+    const hr = [{ h: 'handy_abend', side: -1, strong: true, cells: [{ k: 'latenz_min', diff: 8, d: -0.8 }], nY: 12, nN: 30 }];
+    t('Woche: Fitness verlangt 2× 4x4, Handy-Stellschraube nur mit Beleg', ws.fitness && ws.vierN === 1 && pl.soll === '2×' && pl.ok === false && ws.handyLang === 5 &&
+      wkLevers(ws, null, hr).some(x => x.k === 'handy') && !wkLevers(ws, null, []).some(x => x.k === 'handy') && wkLevers(ws, null, hr).length <= 3, JSON.stringify(pl));
+    t('Woche: 4x4 von Hand zählt (vorher nur aus dem Gym-Coach)', dayRow({ datum: '2026-12-01', mahlzeiten: [], training_typ: '4x4' }, {}, 135).cardio_4x4 === true && dayRow({ datum: '2026-12-01', mahlzeiten: [], training_typ: 'Tag A' }, {}, 135).cardio_4x4 === undefined);
+    t('Woche: Muster nur deutliche, höchstens 3', wkMuster(sr, '2026-11-30').length >= 1 && wkMuster(sr, '2026-11-30').length <= 3 && wkMuster(sr, '2026-11-30').every(r => r.strong)); }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };
