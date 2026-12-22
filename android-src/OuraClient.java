@@ -110,8 +110,10 @@ final class OuraClient {
             try {
                 while (true) {
                     try (Socket so = ss.accept()) {
+                        so.setSoTimeout(5000);   // Chrome oeffnet Verbindungen auf Vorrat, ohne etwas zu senden
                         BufferedReader r = new BufferedReader(new InputStreamReader(so.getInputStream(), StandardCharsets.UTF_8));
-                        String line = r.readLine();
+                        String line;
+                        try { line = r.readLine(); } catch (java.io.IOException e) { continue; }   // stumme Verbindung: auf die naechste warten
                         String path = line == null ? "" : line.split(" ").length > 1 ? line.split(" ")[1] : "";
                         if (!path.startsWith("/callback")) { reply(so, 404, "Nicht gefunden"); continue; }
                         String code = query(path, "code"), st = query(path, "state"), e = query(path, "error");
@@ -128,9 +130,9 @@ final class OuraClient {
                 err = "Zeit abgelaufen";
             } catch (Exception e) {
                 Log.w(TAG, "Anmeldung", e);
-                err = server == null ? "abgebrochen" : "Fehler bei der Anmeldung";
+                err = ss.isClosed() ? "abgebrochen" : "Fehler bei der Anmeldung";
             } finally {
-                closeServer();
+                closeServer(ss);   // nur den eigenen: inzwischen kann eine neue Anmeldung laufen
             }
             cb.done(err == null, err);
         }, "OuraLogin").start();
@@ -142,9 +144,10 @@ final class OuraClient {
         });
     }
 
-    static void closeServer() {
-        ServerSocket s = server;
-        server = null;
+    static void closeServer() { closeServer(server); }
+
+    private static void closeServer(ServerSocket s) {
+        if (server == s) server = null;
         if (s != null) try { s.close(); } catch (Exception ignored) { }
     }
 
@@ -277,7 +280,12 @@ final class OuraClient {
     private static String get(Context c, String url, int[] status) {
         for (int attempt = 0; attempt < 2; attempt++) {
             String at = token(c, attempt > 0);
-            if (at == null) { status[0] = 401; return null; }
+            if (at == null) {
+                // Kein Netz oder Stoerung bei Oura: keine neue Anmeldung verlangen
+                boolean temp = lastPostErr.startsWith("Netz:") || lastPostErr.startsWith("HTTP 5") || lastPostErr.startsWith("HTTP 429");
+                status[0] = temp ? -1 : 401;
+                return null;
+            }
             HttpURLConnection h = null;
             try {
                 h = (HttpURLConnection) new URL(url).openConnection();

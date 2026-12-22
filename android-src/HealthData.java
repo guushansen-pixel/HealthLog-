@@ -35,6 +35,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
@@ -93,10 +94,10 @@ public final class HealthData {
     static String read(Context c, int n) {
         JSONObject out = new JSONObject();
         JSONArray gaps = new JSONArray();
+        final ExecutorService ex = Executors.newSingleThreadExecutor();
         try {
             if (!available(c)) { out.put("error", "Health Connect gibt es erst ab Android 14."); return out.toString(); }
             HealthConnectManager hc = c.getSystemService(HealthConnectManager.class);
-            Executor ex = Executors.newSingleThreadExecutor();
             ZoneId z = ZoneId.systemDefault();
             LocalDate end = LocalDate.now(z).plusDays(1), start = end.minusDays(Math.max(1, Math.min(n, 30)));
             Instant i0 = start.atStartOfDay(z).toInstant(), i1 = end.atStartOfDay(z).toInstant();
@@ -160,7 +161,7 @@ public final class HealthData {
         } catch (Exception e) {
             Log.w(TAG, "read", e);
             try { out.put("error", String.valueOf(e.getMessage())); } catch (Exception ignored) {}
-        }
+        } finally { ex.shutdown(); }
         return out.toString();
     }
 
