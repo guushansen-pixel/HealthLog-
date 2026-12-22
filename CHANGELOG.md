@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.17.1 (code 38) – 2026-12-22
+
+Durchsicht des ganzen Projekts, keine neuen Funktionen.
+- **Endlosschleife behoben (seit 2.13):** Bei offener App baute HealthLog alle rund 2 s den ganzen Verlauf für Fundus neu, schrieb ihn und fragte Android nach der App-Nutzung, ohne dass jemand tippte. Ursache: `wkText` rief `apSync` auf, dessen Speichern stieß über `store` das nächste Veröffentlichen an. Jetzt speichert `apSave` mit `storeRaw`, und die Nutzungsdaten werden im Hintergrund höchstens stündlich geholt (`apFresh`).
+- **Schneller:** Verlauf für Fundus nach jedem Tippen etwa ein Viertel der bisherigen Rechenzeit, „Was hilft?“ etwa ein Drittel (`addDays` mit Zwischenspeicher, `fcExamples` einmal statt je Nacht, `sbRank` und `rowsAll` je Woche nur einmal). Die Ausgaben sind mit erfundenen 360 Tagen unverändert. Abends stößt das Zeichnen der Startseite kein Veröffentlichen mehr an.
+- **Mahlzeit über Mitternacht:** Der Mahlzeit- und der Foto-Dialog speichern an dem Tag, an dem sie geöffnet wurden. Vorher konnte ein offen gelassener Dialog am neuen Tag eine falsche Mahlzeit ändern oder löschen.
+- **EXPERIMENT-BILANZ:** `t` im JSON hatte seit 2.17 das falsche Vorzeichen (zweite Funktion `welchT` überschrieb die erste). Die Einordnung war richtig, sie nutzt nur den Betrag.
+- **Backup einspielen:** Ein Export aus 2.6 ohne Programme legte die Startseite lahm. Die Abend-Erinnerung wird nach dem Einspielen neu gestellt.
+- Kleiner: „Ei“ wird beim Essensfoto erkannt; ein abgelehnter Sprachbefehl legt keinen leeren Tag mehr an.
+- **Oura (Java):** Ohne Netz heißt es nicht mehr „neu anmelden“. Ein zweiter Anmeldeversuch wird nicht mehr vom ersten abgebrochen, stumme Verbindungen des Browsers blockieren die Anmeldung nicht mehr. Der nächste Hintergrund-Abruf wird vor dem laufenden geplant.
+- **Sicherung (Java):** Der alte Stand einer App bleibt erhalten, wenn das Ersetzen scheitert; nach einer gescheiterten Ordner-Sicherung kommt der nächste Versuch nach 1 h statt 20 h. **Health Connect:** Hintergrund-Thread wird nach jedem Abruf beendet.
+- Selbsttest 157/157. Die vier geänderten Java-Klassen kompilieren gegen Android 14; am Gerät ungetestet.
+
 ## 2.17 (code 37) – 2026-12-16
 
 **Oura tief** (neue Ansicht, Startseite → „Oura tief“, auch über „Oura tief ›“ auf der Oura-Karte). Tiefer als die Oura-App, nur aus Daniels eigenen Daten:

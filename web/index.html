@@ -146,7 +146,16 @@ migrate();
 function dstr(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function today() { return dstr(new Date()); }
 function nowHM() { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
-function addDays(date, n) { const d = new Date(date + 'T12:00'); d.setDate(d.getDate() + n); return dstr(d); }
+const addDaysMemo = new Map();   // dieselben Daten werden je Auswertung tausendfach verschoben, Date-Objekte sind dafuer zu langsam
+function addDays(date, n) {
+  const key = date + '|' + n; let v = addDaysMemo.get(key);
+  if (v === undefined) {
+    const d = new Date(date + 'T12:00'); d.setDate(d.getDate() + n); v = dstr(d);
+    if (addDaysMemo.size > 50000) addDaysMemo.clear();
+    addDaysMemo.set(key, v);
+  }
+  return v;
+}
 const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 function wd(date) { return new Date(date + 'T12:00').getDay(); }
 function dLabel(date) { return WD[wd(date)] + ' ' + date.slice(8, 10) + '.' + date.slice(5, 7) + '.'; }
@@ -438,6 +447,7 @@ const EXP_NOISE = { readiness: 3, hrv: 4, schlaf_h: 1 / 3, latenz_min: 5, effizi
   lb_stimmung_m: 0.5, lb_energie_m: 0.5, lb_stimmung_a: 0.5, ellbogen_n: 1, lab_reaktion_ms: 20, krampf_nacht_pct: 15 };
 const OURA_SLEEP = new Set(['hrv', 'ruhepuls', 'latenz_min', 'effizienz', 'schlaf_h', 'readiness']);
 const EXP_MIN = 5;
+/** Welch-t fuer b gegen a: positiv, wenn b hoeher liegt. */
 function welchT(a, b) { const se = Math.sqrt(sd(a) ** 2 / a.length + sd(b) ** 2 / b.length); return se > 0 ? (mean(b) - mean(a)) / se : (mean(b) === mean(a) ? 0 : Infinity * Math.sign(mean(b) - mean(a))); }
 /** a = vorher, b = waehrenddessen. verdict: besser / schlechter / rauschen / wenig (zu wenige Tage). */
 function expJudge(o, a, b) {
@@ -528,15 +538,20 @@ function fcSolve(A, b) {
   }
   return M.map((r, i) => Math.abs(r[i]) < 1e-12 ? 0 : r[n] / r[i]);
 }
-/** Modell für Ziel f aus allen Abenden vor `until` (exklusiv). Null bei zu wenig Nächten. */
-function fcFit(rows, f, until) {
+/** Lernabende für Ziel f vor `until` (exklusiv), aufsteigend. Jeder hängt nur von Tagen bis zum Folgemorgen ab. */
+function fcExamples(rows, f, until) {
   const ex = [];
   for (const t of Object.keys(rows).sort()) {
     if (t >= until) break;
-    const nx = rows[addDays(t, 1)], base = fcBase(rows, t, f);
-    if (!nx || typeof nx[f] !== 'number' || base == null) continue;
+    const nx = rows[addDays(t, 1)]; if (!nx || typeof nx[f] !== 'number') continue;
+    const base = fcBase(rows, t, f); if (base == null) continue;
     ex.push({ t, y: nx[f] - base, base });
   }
+  return ex;
+}
+/** Modell für Ziel f aus allen Abenden vor `until` (exklusiv). Null bei zu wenig Nächten. all = fertige Lernabende (Rückblick). */
+function fcFit(rows, f, until, all) {
+  const ex = all ? all.filter(e => e.t < until) : fcExamples(rows, f, until);
   if (ex.length < 21) return { n: ex.length };
   const cnt = FC_LEVERS.map(l => { let y = 0, n = 0; for (const e of ex) { const v = rows[e.t][l[0]]; if (v === true) y++; else if (v === false) n++; } return { y, n }; });
   const shares = cnt.map(c => c.y + c.n ? c.y / (c.y + c.n) : 0);
@@ -581,11 +596,11 @@ function forecast(rows, t) {
 }
 /** Rückblick: Prognose für jede der letzten `days` Nächte nur aus den Tagen davor, gegen den 14-Tage-Schnitt. */
 function fcBacktest(rows, f, last, days = 30) {
-  const err = [], naive = []; let inside = 0;
+  const err = [], naive = [], all = fcExamples(rows, f, addDays(last, 1)); let inside = 0;
   for (let i = days; i >= 1; i--) {
     const t = addDays(last, -i), nx = rows[addDays(t, 1)];
     if (!nx || typeof nx[f] !== 'number') continue;
-    const m = fcFit(rows, f, addDays(t, 1)); if (!m.w) continue;
+    const m = fcFit(rows, f, addDays(t, 1), all); if (!m.w) continue;
     const pr = fcPredict(m, rows, t); if (!pr) continue;
     err.push(Math.abs(pr.p - nx[f])); naive.push(Math.abs(pr.base - nx[f]));
     if (nx[f] >= pr.lo && nx[f] <= pr.hi) inside++;
@@ -600,7 +615,7 @@ function fcSave(fc, t) {
   const v = {}; fc.out.forEach(o => { v[o.k] = { p: +o.p.toFixed(1), lo: +o.lo.toFixed(1), hi: +o.hi.toFixed(1) }; });
   db.fc[t] = { for: fc.date, at: Date.now(), v };
   const keep = addDays(today(), -60); Object.keys(db.fc).forEach(k => { if (k < keep) delete db.fc[k]; });
-  store(FC_KF, db.fc);
+  storeRaw(FC_KF, db.fc);   // laeuft bei jedem Zeichnen am Abend; der Verlauf fuer Fundus enthaelt keine Prognosen
 }
 /** Morgen-Abgleich für den Tag d: Prognose vom Vorabend gegen Oura. */
 function fcCheck(d) {
@@ -990,13 +1005,14 @@ const VALUE_KEYS = { stress_n: [1, 5], energie_n: [1, 5], gewicht: [30, 250], me
 function applyCmd(days, c) {
   const at = +c.at > 0 && +c.at <= Date.now() + 60e3 ? new Date(+c.at) : null;
   const date = /^\d{4}-\d{2}-\d{2}$/.test(c.date || '') ? c.date : at ? dstr(at) : today();
-  const d = days[date] || (days[date] = emptyDay(date));
+  const neu = !days[date], d = days[date] || (days[date] = emptyDay(date));
   const hm = at ? String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0') : nowHM();
   if (c.cmd === 'protein' && +c.g > 0 && +c.g < 300) { d.mahlzeiten.push({ zeit: /^\d{2}:\d{2}$/.test(c.zeit || '') ? c.zeit : hm, was: String(c.was || 'per Sprache').slice(0, 60), protein_g: +c.g }); return true; }
   if (c.cmd === 'flag' && FLAGS.some(f => f[0] === c.k)) { d[c.k] = !!c.v; return true; }
-  if (c.cmd === 'value' && VALUE_KEYS[c.k]) { const v = +c.v, r = VALUE_KEYS[c.k]; if (!(v >= r[0] && v <= r[1])) return false; d[c.k] = v; return true; }
+  if (c.cmd === 'value' && VALUE_KEYS[c.k]) { const v = +c.v, r = VALUE_KEYS[c.k]; if (v >= r[0] && v <= r[1]) { d[c.k] = v; return true; } }
   if (c.cmd === 'train' && TRAINING.indexOf(c.v) >= 0) { d.training_typ = c.v; return true; }
   if (c.cmd === 'time' && (c.k === 'arbeitsende' || c.k === 'koffein_zuletzt') && /^\d{2}:\d{2}$/.test(c.v || '')) { d[c.k] = c.v; return true; }
+  if (neu) delete days[date];   // abgelehnt: keinen leeren Tag zuruecklassen
   return false;
 }
 function applyCommands() {
@@ -1044,7 +1060,7 @@ function historyJson(inboxOf) {
   if (typeof wkText === 'function') for (let i = 0; i < 8; i++) {
     const so = addDays(wkMonday(today()), 6 - 7 * i); if (so > today()) continue;
     const mo = addDays(so, -6); if (!Object.keys(db.days).some(dt => dt >= mo && dt <= so)) continue;
-    const x = out[so] || (out[so] = { row: {} }); x.week = { kw: isoWeek(mo), from: mo, to: so, text: wkText(mo) };
+    const x = out[so] || (out[so] = { row: {} }); x.week = { kw: isoWeek(mo), from: mo, to: so, text: wkText(mo, rows) };
   }
   const st = activeStudy();
   if (st) { const x = out[today()] || (out[today()] = { row: {} }); x.study = { id: st.id, name: st.name, start: st.start, days: st.days, plan: st.plan, auto: st.auto || null }; }
@@ -1054,7 +1070,7 @@ let histT = 0;
 function publishHistorySoon() {
   if (!NATIVE || !NATIVE.publishHistory) return;
   clearTimeout(histT);
-  histT = setTimeout(() => { try { archiveInbox(); kaStamp(); NATIVE.publishHistory(historyJson(inboxFor)); } catch (e) { /* naechstes Mal */ } }, 1500);
+  histT = setTimeout(() => { try { archiveInbox(); kaStamp(); apFresh(); NATIVE.publishHistory(historyJson(inboxFor)); } catch (e) { /* naechstes Mal */ } }, 1500);
 }
 function activeExp() { return db.exps.find(e => !e.study && !e.closed && addDays(e.start, e.days - 1) >= today() && e.start <= today()) || null; }
 /** Gerade fertig gewordenes Experiment (Ende in den letzten 7 Tagen, Ergebnis noch nicht weggeklickt). */
@@ -1384,8 +1400,9 @@ function simDialog() {
 // ---------------------------------------------------------------- Zustand
 let cur = today(), follow = true;       // follow: "heute" laeuft ueber Mitternacht mit
 function getDay() { return db.days[cur] || emptyDay(cur); }
-function mut(fn) {
-  const d = db.days[cur] || (db.days[cur] = emptyDay(cur));
+/** date: Dialoge geben den Tag mit, an dem sie geoeffnet wurden (cur springt nach Mitternacht weiter). */
+function mut(fn, date = cur) {
+  const d = db.days[date] || (db.days[date] = emptyDay(date));
   fn(d); store(K.days, db.days); render('home');
 }
 // undefined -> ja -> nein -> undefined
@@ -1413,7 +1430,7 @@ const ACT = {
   eout(v) { insOut = v; render('essen'); },
   wksel(v) { wkSel = v; render('woche'); },
   wkopen(v) { wkSel = v; location.hash = 'woche'; },
-  wkcopy(v, el) { copyText(wkText(wkSel), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; }); },
+  wkcopy(v, el) { apSync(); copyText(wkText(wkSel), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; }); },
   meal(i) { mealDialog(+i); },
   newmeal() { mealDialog(-1); },
   photo() { photoDialog(); },
@@ -1496,7 +1513,7 @@ function openModal(html, init) { $('modal-in').innerHTML = html; $('modal').hidd
 function closeModal() { $('modal').hidden = true; }
 $('modal').onclick = e => { if (e.target === $('modal')) closeModal(); };
 function mealDialog(i) {
-  const d = getDay(), m = i >= 0 ? d.mahlzeiten[i] : { zeit: nowHM(), was: '', protein_g: '' };
+  const date = cur, d = getDay(), m = i >= 0 ? d.mahlzeiten[i] : { zeit: nowHM(), was: '', protein_g: '' };
   if (!m) return;
   openModal('<h3>' + (i >= 0 ? 'Mahlzeit ändern' : 'Mahlzeit') + '</h3>' +
     '<label class="f">Was</label><input type="text" id="m-was" value="' + esc(m.was) + '">' +
@@ -1507,7 +1524,7 @@ function mealDialog(i) {
     '<div id="m-msg" class="small bad"></div><div class="btns">' + (i >= 0 ? '<button id="m-del" class="ghost bad">Löschen</button>' : '') +
     '<button class="ghost" id="m-x">Abbrechen</button><button class="primary" id="m-ok">Speichern</button></div>', box => {
     box.querySelector('#m-x').onclick = closeModal;
-    if (i >= 0) box.querySelector('#m-del').onclick = () => { closeModal(); mut(x => x.mahlzeiten.splice(i, 1)); };
+    if (i >= 0) box.querySelector('#m-del').onclick = () => { closeModal(); mut(x => x.mahlzeiten.splice(i, 1), date); };
     box.querySelector('#m-ok').onclick = () => {
       const was = $('m-was').value.trim(), g = +String($('m-g').value).replace(',', '.'), zeit = $('m-zeit').value || nowHM();
       if (!was || !(g >= 0) || $('m-g').value === '') { $('m-msg').textContent = 'Bitte Name und Protein in Gramm angeben.'; return; }
@@ -1519,7 +1536,7 @@ function mealDialog(i) {
         const nm = Object.assign({}, i >= 0 ? x.mahlzeiten[i] : {}, { zeit, was, protein_g: g }, extra);
         if (b == null) delete nm.ballast_g;
         if (i >= 0) x.mahlzeiten[i] = nm; else x.mahlzeiten.push(nm);
-      });
+      }, date);
     };
   });
 }
@@ -1561,7 +1578,7 @@ function foodMatch(name) {
   let best = null, top = 0;
   FOODS.forEach((f, i) => {
     let sc = 0;   // Summe der passenden Suchwortlaengen: "chicken breast" -> Haehnchenbrust vor Haehnchen
-    f[3].split(' ').forEach(w => { if (w.length >= 3 && (n.includes(' ' + w) || (w.length >= 4 && n.includes(w)))) sc += w.length; });
+    f[3].split(' ').forEach(w => { if (w.length < 3 ? n.includes(' ' + w + ' ') : (n.includes(' ' + w) || (w.length >= 4 && n.includes(w)))) sc += w.length; });
     if (sc > top) { best = i; top = sc; }
   });
   return best;
@@ -1626,7 +1643,7 @@ window.hlPhoto = (ok, err) => {
   }).catch(e => { photoState.busy = false; photoState.err = 'Nano: ' + (e.message || e); photoDraw(); });
 };
 function photoDialog() {
-  photoState = { img: '', rows: [], busy: false, err: '' };
+  photoState = { date: cur, img: '', rows: [], busy: false, err: '' };
   openModal('<div id="ph" style="max-height:82vh;overflow-y:auto;overflow-x:hidden;padding-right:6px"></div>', () => photoDraw());
 }
 function photoDraw() {
@@ -1658,7 +1675,7 @@ function photoDraw() {
   const pick = cam => { st.busy = true; st.err = ''; photoDraw(); if (NATIVE && NATIVE.photoPick) NATIVE.photoPick(cam); else if (window.HL_FAKE_PHOTO) window.hlPhoto(true, ''); else window.hlPhoto(false, 'Geht nur in der App auf dem Handy'); };
   q('#ph-cam').onclick = () => pick(true); q('#ph-gal').onclick = () => pick(false);
   if (q('#ph-dl')) q('#ph-dl').onclick = () => { NATIVE.aiDownload(); st.err = 'Nano wird geladen. Das kann einige Minuten dauern.'; photoDraw(); };
-  if (q('#ph-tpl')) q('#ph-tpl').onclick = () => { photoState = null; closeModal(); mut(d => d.mahlzeiten.push({ zeit: nowHM(), was: tpl.was, protein_g: tpl.g })); };
+  if (q('#ph-tpl')) q('#ph-tpl').onclick = () => { photoState = null; closeModal(); mut(d => d.mahlzeiten.push({ zeit: nowHM(), was: tpl.was, protein_g: tpl.g }), st.date); };
   q('#ph-add').onclick = () => { st.rows.push({ name: '', food: null, g: 100 }); photoDraw(); };
   box.querySelectorAll('[data-food]').forEach(s => s.onchange = () => { const r = st.rows[+s.dataset.food], f = s.value === '' ? null : +s.value; if (r.food == null && f != null && !r.name) r.g = FOODS[f][2]; r.food = f; if (!r.name && f != null) r.name = FOODS[f][0]; photoDraw(); });
   box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { st.rows.splice(+b.dataset.del, 1); photoDraw(); });
@@ -1668,7 +1685,7 @@ function photoDraw() {
     const was = rows.map(r => FOODS[r.food][0].replace(/ \(.*\)$/, '') + ' ' + r.g + ' g').join(', '), g = Math.round(rows.reduce((s, r) => s + rowProtein(r), 0));
     const fib = Math.round(rows.reduce((s, r) => s + rowFiber(r), 0) * 10) / 10, fett = photoFett(rows);
     photoState = null; closeModal();
-    mut(d => { d.mahlzeiten.push({ zeit: nowHM(), was: (st.img ? '📷 ' : '') + was, protein_g: g, ballast_g: fib }); if (fett && d.fett_tag === undefined) d.fett_tag = true; });
+    mut(d => { d.mahlzeiten.push({ zeit: nowHM(), was: (st.img ? '📷 ' : '') + was, protein_g: g, ballast_g: fib }); if (fett && d.fett_tag === undefined) d.fett_tag = true; }, st.date);
   };
 }
 
@@ -2243,9 +2260,10 @@ function wkOutliers(mo) {
 }
 /** Muster (Hypothesen) fuer den Wochencheck: hoechstens 3 deutliche aus „Was bringt mir guten Schlaf?“, 90 Tage bis Sonntag. */
 const WK_MUSTER_WIN = 90;
-function wkMuster(rows, so) { return sbRank(rows, so, WK_MUSTER_WIN).filter(r => r.strong).slice(0, 3); }
-function wkText(mo) {
-  const rows = rowsAll(db.days, db.metrics, db.settings.ziel), s = wkStats(mo, rows), p = wkStats(addDays(mo, -7), rows), pp = wkStats(addDays(mo, -14), rows);
+function wkMuster(rows, so, rank) { return (rank || sbRank(rows, so, WK_MUSTER_WIN)).filter(r => r.strong).slice(0, 3); }
+function wkText(mo, rows) {
+  rows = rows || rowsAll(db.days, db.metrics, db.settings.ziel);
+  const s = wkStats(mo, rows), p = wkStats(addDays(mo, -7), rows), pp = wkStats(addDays(mo, -14), rows);
   const L = ['WOCHENBILANZ KW ' + s.kw + ' (' + dLabel(s.mo).slice(3) + '–' + dLabel(s.so).slice(3) + ') · aus HealthLog'];
   L.push('', 'KENNZAHLEN', wkLine(s), 'Vorwoche: ' + wkLine(p));
   L.push('', 'GEGEN DEN PLAN');
@@ -2253,15 +2271,15 @@ function wkText(mo) {
   const o = wkOutliers(mo); if (o.length) { L.push('', 'AUSREISSER'); o.forEach(x => L.push(dLabel(x.date) + ': ' + x.t)); }
   L.push('', 'ERNÄHRUNG & MEHR', 'Supps ' + s.supps + '/7 · Alkohol ' + s.alkTage + ' Tage' + (s.alkGetr != null ? ' (' + s.alkGetr + ' Getränke)' : '') + (s.wasser != null ? ' · Wasser Ø ' + deN(s.wasser, 1) + ' l' : '') +
     (s.handyN ? ' · Handy abends ≥ 45 min ' + s.handyLang + '/' + s.handyN + ', nach 23 Uhr ' + s.handySpaet + '/' + s.handyN : ''));
-  const mu = wkMuster(rows, s.so);
+  const rank = sbRank(rows, s.so, WK_MUSTER_WIN), mu = wkMuster(rows, s.so, rank);
   L.push('', 'MUSTER (Hypothesen; letzte ' + WK_MUSTER_WIN + ' Tage, je Seite ≥ ' + SB_MIN + ' Nächte, Nacht nach dem Abend)');
   if (mu.length) mu.forEach(r => L.push('- ' + sbLine(r))); else L.push('- keins über der Rauschgrenze');
-  const lv = wkLevers(s, p, sbRank(rows, s.so, WK_MUSTER_WIN)); L.push('', 'STELLSCHRAUBEN-KANDIDATEN (nach den Regeln des Wochenchecks)');
+  const lv = wkLevers(s, p, rank); L.push('', 'STELLSCHRAUBEN-KANDIDATEN (nach den Regeln des Wochenchecks)');
   if (lv.length) lv.forEach(x => L.push('- ' + x.t + ': ' + x.w)); else L.push('- keine Regel greift');
   const jw = db.kalter.progs.filter(x => x.start <= s.so && jwEnd(x) >= s.mo && (!x.closed || x.closed >= s.mo));
   if (jw.length) { L.push('', 'JÜNGER WERDEN'); jw.forEach(x => { const d = jwDef(x), from = x.start > s.mo ? x.start : s.mo, n = Array.from({ length: 7 }, (_, i) => addDays(s.mo, i)).filter(dt => dt >= from && dt <= today() && ((x.done || {})[dt] || (d.auto && rows[dt] && d.auto(rows[dt])))).length; L.push(d.name + ': ' + n + ' von ' + d.perWeek + ' ' + d.unit + (x.start > s.mo ? ' (Start ' + dLabel(x.start) + ')' : '')); }); }
   { const sp = spWeek(mo); if (sp.bettN) L.push('', spText(sp)); }
-  { apSync(); const a = apWeekLine(); if (a) L.push('', a); }
+  { const a = apWeekLine(); if (a) L.push('', a); }
   const ex = activeExp() || freshExp(addDays(s.so, 1));
   if (ex) { const st = expStats(ex, rows), sm = expSummary(st); L.push('', 'EXPERIMENT', ex.name + (st.finished ? ' (fertig ' + dLabel(st.end) + ')' : '') + ': umgesetzt ' + st.done + ' von ' + st.daysRun + ' Tagen' +
     (sm.changed.length ? '; verändert: ' + sm.changed.map(x => (OUT_SHORT[x.k] || x.label) + ' ' + expDiffTxt(x) + ' (' + x.verdict + ')').join(', ') : sm.flat.length ? '; nichts über das übliche Schwanken hinaus' : '; noch zu wenige Tage')); }
@@ -2322,7 +2340,7 @@ function viewWoche() {
     '<div class="item"><div class="grow">Alkohol' + (s.alkGetr != null ? '<div class="muted small">' + s.alkGetr + ' Getränke</div>' : '') + '</div><b>' + s.alkTage + ' Tage</b></div>' +
     (s.wasser != null ? big('Wasser Ø', s.wasser, p.wasser, ' l', 1, 1) : '') +
     (s.handyN ? '<div class="item"><div class="grow">Handy abends ≥ 45 min<div class="muted small">nach 23 Uhr ≥ 15 min: ' + s.handySpaet + '</div></div><b>' + s.handyLang + '/' + s.handyN + '</b></div>' : '') + '</div>';
-  const mu = wkMuster(rows, s.so);
+  const rank = sbRank(rows, s.so, WK_MUSTER_WIN), mu = wkMuster(rows, s.so, rank);
   h += '<div class="card"><h2>Muster (Hypothesen)</h2>' + (mu.length ? mu.map(r => '<div class="item" style="display:block"><b>' + esc(sbName(r)) + '</b>' + (r.stable ? ' <span class="small good">stabil</span>' : '') +
     '<div class="small">' + r.cells.map(c => esc(sbCellTxt(c, r.side))).join(' · ') + '</div><div class="muted small">' + r.nY + ' Abende mit, ' + r.nN + ' ohne</div></div>').join('')
     : '<div class="muted small">Kein Zusammenhang über der Rauschgrenze.</div>') +
@@ -2331,7 +2349,7 @@ function viewWoche() {
   if (ex) { const st = expStats(ex, rows); h += '<div class="card"><h2>Experiment</h2><div><b>' + esc(ex.name) + '</b> <span class="muted small">umgesetzt ' + st.done + '/' + st.daysRun + (st.finished ? ' · fertig' : ' · läuft') + '</span></div><div class="small" style="margin-top:6px">' + expSummaryHtml(st) + '</div></div>'; }
   const o = wkOutliers(wkSel);
   if (o.length) h += '<div class="card"><h2>Ausreißer</h2>' + o.map(x => '<div class="item"><div class="grow">' + dLabel(x.date) + '</div><span class="small ' + (x.low ? 'bad' : 'good') + '">' + esc(x.t) + '</span></div>').join('') + '<div class="muted small" style="margin-top:4px">Nächte deutlich außerhalb deines eigenen Normalbands.</div></div>';
-  const lv = wkLevers(s, p, sbRank(rows, s.so, WK_MUSTER_WIN));
+  const lv = wkLevers(s, p, rank);
   h += '<div class="card"><h2>Stellschrauben</h2>' + (lv.length ? lv.map((x, i) => '<div class="item" style="display:block"><b>' + (i + 1) + '. ' + esc(x.t) + '</b><div class="muted small">' + esc(x.w) + '</div></div>').join('') : '<div class="small good">Keine Regel aus deinem Wochencheck greift diese Woche.</div>') +
     '<div class="muted small" style="margin-top:6px">Nach den festen Regeln deines Wochenchecks (Plan-Stand Nov 2026), höchstens drei. Muster, Progression und Experimente bewertet weiter der Chat.</div>' +
     '<button class="block primary" data-a="wkcopy" style="margin-top:8px">Für den Wochencheck kopieren</button></div>';
@@ -2350,7 +2368,7 @@ function importText(text) {
   if (Array.isArray(d.routines) && d.routines.every(r => r && r.id && Array.isArray(r.steps))) { db.routines = d.routines; saveRoutines(); }
   if (d.oura && typeof d.oura === 'object' && !Array.isArray(d.oura)) { db.oura.days = d.oura; saveOura(); }
   if (d.forecasts && typeof d.forecasts === 'object' && !Array.isArray(d.forecasts)) { db.fc = d.forecasts; store(FC_KF, db.fc); }
-  if (d.kalter && typeof d.kalter === 'object' && Array.isArray(d.kalter.einbein)) { db.kalter = Object.assign({ einbein: [], notes: {}, stamp: null }, d.kalter); saveKa(); }
+  if (d.kalter && typeof d.kalter === 'object' && Array.isArray(d.kalter.einbein)) { db.kalter = Object.assign({ einbein: [], notes: {}, stamp: null, progs: [] }, d.kalter); saveKa(); }
   // Seit 2.13.1: Bildschirmzeit, Deine Apps und Wochenplan (aeltere Exporte haben sie nicht, dann bleibt der Stand)
   const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
   if (isObj(d.screen)) { db.screen = d.screen; saveScreen(); }
@@ -2384,7 +2402,7 @@ function importDialog() {
   openModal('<h3>Backup einspielen</h3><div class="small bad">Ersetzt alle Daten in der App.</div>' +
     '<button class="block" id="m-pick">Datei auswählen</button><label class="f">oder Text einfügen</label><textarea class="mono" id="m-ta"></textarea>' +
     '<div id="m-msg" class="small bad"></div><div class="btns"><button class="ghost" id="m-x">Abbrechen</button><button class="primary" id="m-ok">Einspielen</button></div>', m => {
-    const apply = text => { const err = importText(text); if (err) { m.querySelector('#m-msg').textContent = err; return; } closeModal(); render('settings'); };
+    const apply = text => { const err = importText(text); if (err) { m.querySelector('#m-msg').textContent = err; return; } remindApply(); closeModal(); render('settings'); };
     m.querySelector('#m-x').onclick = closeModal;
     m.querySelector('#m-ok').onclick = () => apply(m.querySelector('#m-ta').value);
     m.querySelector('#m-pick').onclick = () => {
@@ -2829,7 +2847,6 @@ function ktMerge(c) {
   store(KT, db.ouraK);
 }
 const hmOfMin = m => hmAdd('00:00', m), hFmt = h => { const m = Math.round(h * 60); return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') + ' h'; };
-function welchT(a, b) { const v = (sd(a) ** 2) / a.length + (sd(b) ** 2) / b.length; return v > 0 ? (mean(a) - mean(b)) / Math.sqrt(v) : 0; }
 // Abend-Faktoren fuer den Tiefpunkt: rows[D-1] gegen die Nacht od[D]
 const TF_FAKT = [['alkohol', 'Alkohol'], ['essen_spaet', 'Letzte Mahlzeit ab 20 Uhr'], ['training_spaet', 'Training ab 20 Uhr'], ['stress_hoch', 'Stress hoch (4–5)'],
   ['arbeit_spaet', 'Arbeit nach 19 Uhr'], ['handy_spaet', 'Handy nach 23 Uhr'], ['koffein_spaet', 'Kaffee ab 14 Uhr']];
@@ -2849,7 +2866,7 @@ function tfNight(od, rows, to, win) {
     const yes = [], no = [];
     for (const o of n) { const v = rows[addDays(o.d, -1)] && rows[addDays(o.d, -1)][f[0]]; if (v === true) yes.push(o.x.nadir_h); else if (v === false) no.push(o.x.nadir_h); }
     if (yes.length < TF_MIN || no.length < TF_MIN) continue;
-    const diff = mean(yes) - mean(no), t = welchT(yes, no);
+    const diff = mean(yes) - mean(no), t = welchT(no, yes);
     r.fakt.push({ k: f[0], label: f[1], with: mean(yes), without: mean(no), diff, t, nY: yes.length, nN: no.length, clear: Math.abs(diff) >= TF_NADIR_DIFF && Math.abs(t) >= 2 });
   }
   r.fakt.sort((a, b) => b.diff - a.diff);
@@ -3237,7 +3254,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div><button class="block ghost" data-a="csv" style="margin-top:8px">Alle Tage als Tabelle (CSV)</button></div>' +
     remindCard() + ouraSettingsCard() + hcSettingsCard() + scSettingsCard() +
     '<div class="card"><h2>Diagnose</h2><button class="block" data-a="go" data-v="diag">Läuft alles?</button><div class="muted small" style="margin-top:6px">Oura, Hintergrundabruf, Freigaben, Lieferungen der anderen Apps und Sicherung auf einen Blick, auch als Text für Claude.</div></div>' +
-    '<div class="muted small">HealthLog v2.17 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.17.1 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -3370,7 +3387,7 @@ const AP_LIST = [
 ];
 db.apps = load(AP_K, { since: 0, last: {}, usage: {}, at: 0 });
 let apErr = '';
-function apSave() { store(AP_K, db.apps); }
+function apSave() { storeRaw(AP_K, db.apps); }   // ohne publishSoon: laeuft auch beim Veroeffentlichen des Verlaufs, sonst Endlosschleife
 /** Rohdaten {paket:{last, fg_min, tage}} einmischen; "zuletzt" waechst nur. Rein bis auf den Speicher-Parameter. */
 function apMerge(st, j, now) {
   if (!st.since) st.since = now - 30 * 864e5;   // die Abfrage deckt schon 30 Tage ab
@@ -3386,6 +3403,8 @@ function apSync() {
   if (!j || j.error) { apErr = j ? j.error : 'Fehler'; return false; }
   apErr = ''; apMerge(db.apps, j, Date.now()); apSave(); return true;
 }
+/** Nutzungsdaten nur holen, wenn sie aelter als eine Stunde sind (Hintergrund-Aufrufe). */
+function apFresh() { if (!(Date.now() - (db.apps.at || 0) < 36e5)) apSync(); }
 function apInstalled() {
   if (window.HL_FAKE_APPS_INST) return new Set(window.HL_FAKE_APPS_INST);
   if (!NATIVE || !NATIVE.appsInstalled) return null;
@@ -3716,7 +3735,7 @@ function diagCtx() {
   let kb = 0; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^healthlog\./.test(k)) kb += (localStorage.getItem(k) || '').length; } } catch (e) { /* egal */ }
   const st = ouraStatus(), sd = Object.keys(db.screen || {}).sort();
   let nano = null; try { nano = NATIVE ? HlNano.status() : null; } catch (e) { nano = null; }
-  return { now: Date.now(), version: '2.17', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
+  return { now: Date.now(), version: '2.17.1', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
     oura: { status: st, last: db.oura.last, bgAt: db.oura.bgAt, err: db.oura.err, gaps: db.oura.gaps || [], days: Object.keys(db.oura.days).length, todayOk: !!db.oura.days[today()] },
     screen: { granted: NATIVE ? scGranted() : null, lastDay: sd[sd.length - 1] || '' }, appsAt: (db.apps || {}).at,
     inbox: NATIVE ? inboxFor(today()) : {}, bkFolder: NATIVE ? bkFolder() : null, nano };
@@ -4231,6 +4250,35 @@ function hlTestsRun() {
     viewTief(); const html = view.innerHTML;
     db.oura.days = svO; db.ouraK = svK;
     t('Oura tief: Ansicht zeichnet alle drei Teile', html.includes('Nachtkurven') && html.includes('Schlafrhythmus') && html.includes('Trainingslast') && html.includes('<svg') && html.includes('Alkohol'), html.length); }
+  { // 2.17.1: Fixes aus der Durchsicht
+    const T0 = '2026-12-03', L = { was: 'Test A', zeit: '12:00', protein_g: 10 };
+    // Verlauf veroeffentlichen darf kein neues Veroeffentlichen ausloesen (vorher Endlosschleife ueber apSync -> store)
+    const svA = db.apps, svFake = window.HL_FAKE_APPS, svHist = histT; let calls = 0;
+    db.apps = { since: 0, last: {}, usage: {}, at: 0 };
+    Object.defineProperty(window, 'HL_FAKE_APPS', { configurable: true, get() { calls++; return '{"com.daniel.zirkus":{"last":5,"fg_min":1,"tage":1}}'; } });
+    apFresh(); const c1 = calls; apFresh(); historyJson(() => ({})); wkText(wkMonday(today()));
+    t('Verlauf: Nutzungsdaten höchstens stündlich, kein erneutes Veröffentlichen', c1 > 0 && calls === c1 && db.apps.at > 0 && histT === svHist && !/\bstore\(/.test(apSave.toString()), [c1, calls].join());
+    delete window.HL_FAKE_APPS; if (svFake !== undefined) window.HL_FAKE_APPS = svFake; db.apps = svA; apSave();
+    t('Welch-t: positiv, wenn die zweite Gruppe höher liegt', welchT([1, 2, 3], [4, 5, 6]) > 0 && welchT([4, 5, 6], [1, 2, 3]) < 0 && expJudge(['hrv', '', 1], [40, 41, 42, 40, 41], [50, 51, 52, 50, 51]).t > 0);
+    const dd = {}; applyCmd(dd, { cmd: 'value', k: 'stress_n', v: 9, date: T0 }); applyCmd(dd, { cmd: 'flag', k: 'hack', date: T0 });
+    t('Sprachbefehl abgelehnt: kein leerer Tag', Object.keys(dd).length === 0);
+    t('Essensfoto: „Ei“ wird erkannt, „Eis“ nicht als Ei', FOODS[foodMatch('Ei')][0] === 'Ei' && foodMatch('Eis') === null);
+    // Dialog am 3.12. geoeffnet, danach springt die App auf den 4.12.: gespeichert wird am 3.12.
+    const svD = db.days, svC = cur; db.days = { [T0]: { datum: T0, mahlzeiten: [L] }, '2026-12-04': { datum: '2026-12-04', mahlzeiten: [Object.assign({}, L, { was: 'Test B' })] } };
+    cur = T0; mealDialog(0); cur = '2026-12-04'; $('m-g').value = '25'; $('m-ok').click();
+    const okEd = db.days[T0].mahlzeiten[0].protein_g === 25 && db.days['2026-12-04'].mahlzeiten[0].protein_g === 10;
+    cur = T0; mealDialog(0); cur = '2026-12-04'; $('m-del').click();
+    t('Mahlzeit-Dialog über Mitternacht: richtiger Tag', okEd && db.days[T0].mahlzeiten.length === 0 && db.days['2026-12-04'].mahlzeiten.length === 1);
+    db.days = svD; cur = svC; store(K.days, db.days);
+    // Rueckblick mit einmal gerechneten Lernabenden = je Nacht neu gerechnet
+    const fr = {}; for (let i = 0; i < 70; i++) fr[addDays(T0, -i)] = { hrv: 40 + (i * 7) % 11, alkohol: i % 3 === 0 };
+    const all = fcExamples(fr, 'hrv', addDays(T0, 1)), u = addDays(T0, -9);
+    t('Prognose: Rückblick mit gemeinsamen Lernabenden gleich', all.length > 40 && JSON.stringify(fcFit(fr, 'hrv', u)) === JSON.stringify(fcFit(fr, 'hrv', u, all)));
+    // Alter Export (2.6) ohne Programme darf die App nicht lahmlegen
+    const svKa = db.kalter, full = exportData(), old = JSON.parse(full); old.kalter = { einbein: [], notes: {}, stamp: null };
+    const err = importText(JSON.stringify(old)); let act = null; try { act = jwActive().length; } catch (e) { act = String(e); }
+    importText(full); db.kalter = svKa; saveKa();
+    t('Import: Körper-Alter ohne Programme (Export aus 2.6)', err === null && act === 0, act); }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };

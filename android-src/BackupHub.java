@@ -43,7 +43,7 @@ import java.util.zip.ZipOutputStream;
  */
 final class BackupHub {
     static final String META = "healthos_backup";
-    private static final long AUTO_EVERY = 20L * 3600 * 1000;
+    private static final long AUTO_EVERY = 20L * 3600 * 1000, AUTO_RETRY = 3600L * 1000;   // nach einem Fehlschlag frueher
     private static final int AUTO_KEEP = 3;
 
     private BackupHub() { }
@@ -59,8 +59,7 @@ final class BackupHub {
     static synchronized boolean commit(Context c, String pkg, long at) {
         File t = tmp(c, pkg), f = file(c, pkg);
         if (!t.isFile() || t.length() < 22 || !looksLikeZip(t)) { t.delete(); return false; }
-        f.delete();
-        if (!t.renameTo(f)) return false;
+        if (!t.renameTo(f)) return false;   // ersetzt den alten Stand; scheitert es, bleibt er erhalten
         try {
             meta(c).edit().putString("app:" + pkg, new JSONObject().put("at", at).put("size", f.length()).toString()).apply();
         } catch (Exception e) { return false; }
@@ -197,7 +196,7 @@ final class BackupHub {
         SharedPreferences p = meta(c);
         String t = p.getString("tree", "");
         if (t.isEmpty()) return -1;
-        if (!force && System.currentTimeMillis() - p.getLong("autoAt", 0) < AUTO_EVERY) return -1;
+        if (!force && System.currentTimeMillis() - p.getLong("autoAt", 0) < (p.getBoolean("autoOk", false) ? AUTO_EVERY : AUTO_RETRY)) return -1;
         Uri tree = Uri.parse(t);
         ContentResolver cr = c.getContentResolver();
         int n = 0;

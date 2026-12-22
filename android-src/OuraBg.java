@@ -31,10 +31,11 @@ public class OuraBg extends BroadcastReceiver {
         final Context c = ctx.getApplicationContext();
         final String a = intent == null ? null : intent.getAction();
         if (!ACTION.equals(a)) { schedule(c); return; }   // Neustart oder App-Update: nur neu planen
+        schedule(c);   // zuerst: bricht Android den Abruf ab, bleibt der naechste Wecker trotzdem stehen
         final PendingResult pr = goAsync();
         new Thread(() -> {
             try { run(c); } catch (Exception e) { Log.w(TAG, "run", e); }
-            finally { schedule(c); pr.finish(); }
+            finally { pr.finish(); }
         }, "OuraBg").start();
     }
 
