@@ -168,6 +168,10 @@ public class FileBridge {
         return true;
     }
 
+    /** Seit 2.17.2: letzter Hintergrund-Versuch {try, ok, via, err} fuer die Diagnose. */
+    @android.webkit.JavascriptInterface
+    public String ouraBgInfo() { return OuraBg.info(activity.getApplicationContext()); }
+
     /** Seit 2.12: im Hintergrund geholte Oura-Daten {at, data} oder ""; wird dabei geloescht. */
     @android.webkit.JavascriptInterface
     public String ouraBgTake() { return OuraBg.take(activity.getApplicationContext()); }

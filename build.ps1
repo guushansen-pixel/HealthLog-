@@ -19,8 +19,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$VersionName = '2.17.1',
-    [int]$VersionCode = 38,
+    [string]$VersionName = '2.17.2',
+    [int]$VersionCode = 39,
     [switch]$Release,
     [switch]$Install
 )
@@ -68,6 +68,8 @@ $manifest = Replace-Once $manifest '<application' @'
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Oura-Abruf morgens im Hintergrund (seit 2.12): nach Neustart neu planen (OuraBg.java) -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Auftrag mit Netzbedingung (seit 2.17.2, OuraBgJob.java): ab Android 14 Pflicht -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Abend-Erinnerung (seit 2.15, Reminder.java): Android 13+ fragt einmal nach -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Health Connect nur lesen (seit 2.15, HealthData.java, Android 14+) -->
@@ -132,6 +134,9 @@ $manifest = Replace-Once $manifest '</activity>' @'
             </intent-filter>
         </receiver>
 
+        <!-- Derselbe Abruf als Auftrag, sobald Netz da ist (seit 2.17.2, OuraBgJob.java) -->
+        <service android:name=".OuraBgJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Abend-Erinnerung (seit 2.15, Reminder.java) -->
         <receiver android:name=".Reminder" android:exported="false">
             <intent-filter>
@@ -162,7 +167,7 @@ if ($manifest.IndexOf('xmlns:tools=') -lt 0) {
     $manifest = Replace-Once $manifest 'xmlns:android="http://schemas.android.com/apk/res/android"' 'xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"' 'manifest-Namespace tools'
 }
 Write-TextNoBom -Path $manifestPath -Content $manifest
-foreach ($f in 'HealthOsInbox', 'BackupHub', 'OuraClient', 'OuraBg', 'HlAi', 'MealPhoto', 'ScreenTime', 'Reminder', 'HealthData') {
+foreach ($f in 'HealthOsInbox', 'BackupHub', 'OuraClient', 'OuraBg', 'OuraBgJob', 'HlAi', 'MealPhoto', 'ScreenTime', 'Reminder', 'HealthData') {
     $src = [System.IO.File]::ReadAllText((Join-Path $ProjectRoot "android-src\$f.java"))
     $src = Replace-Once $src 'package __PACKAGE__;' "package $PackageId;" "package-Platzhalter in $f"
     Write-TextNoBom -Path (Join-Path $javaDir "$f.java") -Content $src

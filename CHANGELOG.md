@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.17.2 (code 39) – 2026-12-22
+
+**Oura im Hintergrund** lief seit dem 14.12. nicht mehr. Am Handy ausgelesen: Der Wecker löst dreimal täglich aus, der Abruf bricht aber nach 0,25 s ohne Netz ab, weil Android für HealthLog die Hintergrunddaten im Mobilfunk sperrt.
+- Der Wecker stellt jetzt zusätzlich einen Android-Auftrag (`OuraBgJob.java`, JobScheduler, neue Berechtigung `ACCESS_NETWORK_STATE`). Der wartet auf erlaubtes Netz, bei der Sperre also auf WLAN, und darf bis zu 10 min laufen. Er kommt auch nach Neustart und App-Update.
+- Jeder Versuch wird mit Zeit, Weg und Fehlergrund vermerkt (Prefs `oura_bg`, Brücke `ouraBgInfo`) und steht unter „Läuft alles?“, ebenso die Mobilfunk-Sperre.
+- Der Wecker wird nach höchstens 20 s quittiert, damit Android die App nicht beendet.
+- Selbsttest 158/158.
+
 ## 2.17.1 (code 38) – 2026-12-22
 
 Durchsicht des ganzen Projekts, keine neuen Funktionen.

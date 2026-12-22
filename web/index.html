@@ -3254,7 +3254,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div><button class="block ghost" data-a="csv" style="margin-top:8px">Alle Tage als Tabelle (CSV)</button></div>' +
     remindCard() + ouraSettingsCard() + hcSettingsCard() + scSettingsCard() +
     '<div class="card"><h2>Diagnose</h2><button class="block" data-a="go" data-v="diag">Läuft alles?</button><div class="muted small" style="margin-top:6px">Oura, Hintergrundabruf, Freigaben, Lieferungen der anderen Apps und Sicherung auf einen Blick, auch als Text für Claude.</div></div>' +
-    '<div class="muted small">HealthLog v2.17.1 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.17.2 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -3712,7 +3712,11 @@ function diagRows(c) {
   else {
     add('Oura', o.err ? false : (c.now - (o.last || 0) < 26 * H), o.err ? 'Fehler: ' + o.err : 'Letzter Abruf ' + ago(o.last) + ' · ' + o.days + ' Tage gespeichert' + (o.todayOk ? ' · heute da' : ' · heute noch keine Nacht'));
     add('Oura-Freigaben', /daily/.test(o.status.scope || '') ? true : false, o.status.scope ? o.status.scope : 'unbekannt (neu anmelden zeigt sie)');
-    add('Oura im Hintergrund', o.bgAt && c.now - o.bgAt < 30 * H ? true : false, o.bgAt ? 'Zuletzt ' + ago(o.bgAt) + ' (06:30/08:30/10:30)' : 'Noch nie gelaufen (06:30/08:30/10:30)');
+    // Seit 2.17.2 vermerkt OuraBg jeden Versuch, damit auch ein gescheiterter hier steht
+    const bg = o.bg || {}, bgT = Math.max(o.bgAt || 0, bg.ok || 0);
+    add('Oura im Hintergrund', bgT > 0 && c.now - bgT < 30 * H, (bgT ? 'Zuletzt ' + ago(bgT) : 'Noch nie gelaufen') + ' (06:30/08:30/10:30)' +
+      (bg.try && bg.err ? ' · letzter Versuch ' + ago(bg.try) + ' (' + bg.via + '): ' + bg.err : '') +
+      (bg.job ? ' · Auftrag nicht gestellt: ' + bg.job : '') + (bg.mobil === false ? ' · Mobilfunk im Hintergrund gesperrt, holt nur im WLAN' : ''));
     if (o.gaps.length) add('Oura-Lücken', false, ouraGaps(o.gaps).text);
   }
   if (c.screen.granted === null) add('Bildschirmzeit', null, 'Nur auf dem Handy');
@@ -3734,9 +3738,10 @@ function diagText(rows, now) {
 function diagCtx() {
   let kb = 0; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^healthlog\./.test(k)) kb += (localStorage.getItem(k) || '').length; } } catch (e) { /* egal */ }
   const st = ouraStatus(), sd = Object.keys(db.screen || {}).sort();
+  let bg = null; try { bg = NATIVE && NATIVE.ouraBgInfo ? JSON.parse(NATIVE.ouraBgInfo()) : null; } catch (e) { bg = null; }
   let nano = null; try { nano = NATIVE ? HlNano.status() : null; } catch (e) { nano = null; }
-  return { now: Date.now(), version: '2.17.1', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
-    oura: { status: st, last: db.oura.last, bgAt: db.oura.bgAt, err: db.oura.err, gaps: db.oura.gaps || [], days: Object.keys(db.oura.days).length, todayOk: !!db.oura.days[today()] },
+  return { now: Date.now(), version: '2.17.2', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
+    oura: { status: st, last: db.oura.last, bgAt: db.oura.bgAt, bg, err: db.oura.err, gaps: db.oura.gaps || [], days: Object.keys(db.oura.days).length, todayOk: !!db.oura.days[today()] },
     screen: { granted: NATIVE ? scGranted() : null, lastDay: sd[sd.length - 1] || '' }, appsAt: (db.apps || {}).at,
     inbox: NATIVE ? inboxFor(today()) : {}, bkFolder: NATIVE ? bkFolder() : null, nano };
 }
@@ -4150,7 +4155,10 @@ function hlTestsRun() {
     const r = diagRows(base), by = a => r.find(x => x.area === a);
     const bad = diagRows(Object.assign({}, base, { saveFail: ['healthlog.days.v1'], oura: Object.assign({}, base.oura, { bgAt: 0, gaps: ['daily_stress: HTTP 500'] }) })), byB = a => bad.find(x => x.area === a);
     t('Diagnose: alles grün, wenn alles läuft', r.every(x => x.ok !== false) && by('Oura').ok === true && by('Lieferungen heute').text.startsWith('Körper-Labor') && /fehlt: Gym-Coach/.test(by('Lieferungen heute').text), JSON.stringify(r.filter(x => x.ok === false)));
-    t('Diagnose: Speicher, Hintergrundabruf und Lücken fallen auf', byB('Speicher').ok === false && byB('Oura im Hintergrund').ok === false && byB('Oura-Lücken').text === 'Stress (HTTP 500)' && /^HEALTHLOG-DIAGNOSE /.test(diagText(bad, now)) && diagText(bad, now).includes('✗ Speicher'), diagText(bad, now)); }
+    t('Diagnose: Speicher, Hintergrundabruf und Lücken fallen auf', byB('Speicher').ok === false && byB('Oura im Hintergrund').ok === false && byB('Oura-Lücken').text === 'Stress (HTTP 500)' && /^HEALTHLOG-DIAGNOSE /.test(diagText(bad, now)) && diagText(bad, now).includes('✗ Speicher'), diagText(bad, now));
+    const bgRow = bg => diagRows(Object.assign({}, base, { oura: Object.assign({}, base.oura, { bgAt: now - 216 * H, bg }) })).find(x => x.area === 'Oura im Hintergrund');
+    const f = bgRow({ try: now - H, ok: 0, via: 'Wecker', err: 'offline', mobil: false }), g = bgRow({ try: now - H, ok: now - H, via: 'Auftrag', err: '' });
+    t('Diagnose: gescheiterter Hintergrundabruf mit Grund', f.ok === false && f.text.includes('letzter Versuch vor 1 h (Wecker): offline · Mobilfunk im Hintergrund gesperrt') && g.ok === true && !g.text.includes('Versuch'), f.text + ' | ' + g.text); }
   { // 2.15: Raster, Jahr, Basis, Labor, CSV
     const rr = {}; for (let i = 0; i < 20; i++) { const dt = addDays('2026-12-10', -i); rr[dt] = { alkohol: i % 2 === 0, hrv: 50, energie_n: 3 }; }
     for (const dt in rr) if (rr[dt].alkohol) { const nx = rr[addDays(dt, 1)]; if (nx) nx.hrv = 35; }
