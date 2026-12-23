@@ -21,6 +21,7 @@ Die Feldnamen sind die des Tagesdokuments im Analyzer (Collection `tage`).
 | Protein | `mahlzeiten` [{zeit, was, protein_g}], daraus `protein_g`, `fastenende`, `letzte_mahlzeit` | mindestens eine Mahlzeit |
 | Ja/Nein | `flohsamen`, `supps_ok`, `meditation_ok`, `reveri_ok`, `atmung_ok`, `lesen_ok`, `alkohol`, `abends_gearbeitet` | ja |
 | Ja/Nein optional | `handy_draussen`, `experiment_ok` | nein |
+| Messung | `schlaf_unvollstaendig` (Knopf „Ring saß locker“: Nacht vor diesem Tag zählt in keinem Trend) | nein |
 | Werte | `gewicht`, `stress_n`, `me_time_min` | ja |
 | Werte optional | `energie_n`, `ellbogen_n` | nein |
 | Zeiten | `arbeitsende` | Mo–Fr |
