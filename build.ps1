@@ -160,7 +160,7 @@ $manifest = Replace-Once $manifest '</activity>' @'
         <!-- Briefkasten fuer den Tagesbericht: nur Apps mit derselben Signatur (HealthOsInbox.java) -->
         <provider
             android:name=".HealthOsInbox"
-            android:authorities="com.daniel.healthlog.inbox"
+            android:authorities="${applicationId}.inbox"
             android:exported="true" />
 '@.TrimEnd() '</activity>'
 if ($manifest.IndexOf('xmlns:tools=') -lt 0) {
