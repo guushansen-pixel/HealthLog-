@@ -204,6 +204,7 @@ function dayJson(d) {
   if (j.training_typ !== 'Padel') { delete j.padel_min; delete j.padel_format; }
   if (!j.training_typ || j.training_typ === 'Ruhetag') delete j.training_ende;
   if (j.alkohol !== true) delete j.alkohol_getraenke;
+  if (typeof d.schlaf_unvollstaendig === 'boolean') j.schlaf_unvollstaendig = d.schlaf_unvollstaendig;   // seit 2.18: Ring sass locker; false = zurueckgenommen
   return j;
 }
 // Reine Formatfunktion: lesbare Zeilen, darunter derselbe Tag als JSON.
@@ -235,6 +236,7 @@ function logText(d, ziel) {
     (d.training_typ === 'Padel' && (isSet(d.padel_min) || isSet(d.padel_format)) ? ' (' + [isSet(d.padel_min) ? d.padel_min + ' min' : '', d.padel_format || ''].filter(Boolean).join(', ') + ')' : '') +
     (isSet(d.training_ende) && d.training_typ !== 'Ruhetag' ? ', Ende ' + d.training_ende : ''));
   if (isSet(d.notiz)) L.push('Notiz: ' + String(d.notiz).replace(/\s*\n\s*/g, ' / '));
+  if (d.schlaf_unvollstaendig === true) L.push('Ring saß locker: Die Nacht vor diesem Tag zählt in keinem Trend');
   const o = openItems(d);
   L.push('Offen: ' + (o.length ? o.join(', ') : 'nichts'));
   return L.join('\n') + '\n\nHEALTHLOG-JSON-START\n' + JSON.stringify(j) + '\nHEALTHLOG-JSON-ENDE';
@@ -257,7 +259,7 @@ function inboxFor(date) {
 function reportText(d, ziel, inbox, od, sc) {
   const parts = HOS_APPS.filter(a => inbox[a[0]] && inbox[a[0]].text).map(a => inbox[a[0]].text.trim());
   const names = HOS_APPS.filter(a => inbox[a[0]] && inbox[a[0]].text).map(a => a[1]);
-  const oura = ouraText(od || (db.oura ? db.oura.days : {}), d.datum);
+  const oura = ouraText(od || db.oura.days, d.datum, ouraMask(od || db.oura.days, od ? { [d.datum]: d } : db.days));
   if (oura) { parts.unshift(oura); names.unshift('Oura'); }
   const scr = scText(sc || db.screen, d.datum);
   if (scr) { parts.splice(oura ? 1 : 0, 0, scr); names.splice(oura ? 1 : 0, 0, 'Bildschirm'); }
@@ -392,8 +394,23 @@ function dayRow(d, met, ziel) {
   if (r.lb_abend === undefined && r.lb_stimmung_a !== undefined) r.lb_abend = true;
   return r;
 }
+// Ring sass locker (seit 2.18): `schlaf_unvollstaendig` am Tag D meint die Nacht vor D. Die Oura-Rohwerte bleiben in
+// db.oura.days und auf der Oura-Karte; jede Auswertung liest ueber ouraOk()/rowsAll und sieht nur die Tageswerte.
+const OURA_DAY = ['schritte', 'kcal_aktiv', 'akt_hoch_min', 'akt_mittel_min', 'wo_min', 'wo_hart_min', 'wo_art', 'stress_hoch_min', 'erholung_hoch_min', 'gefaessalter', 'vo2max'];
+/** Oura-Tage ohne die Nachtwerte markierter Naechte (rein, od bleibt unveraendert). */
+function ouraMask(od, days) {
+  let out = od;
+  for (const dt in days || {}) {
+    if (!days[dt] || days[dt].schlaf_unvollstaendig !== true || !od[dt]) continue;
+    if (out === od) out = Object.assign({}, od);
+    const x = { schlaf_unvollstaendig: true }; OURA_DAY.forEach(k => { if (od[dt][k] !== undefined) x[k] = od[dt][k]; });
+    out[dt] = x;
+  }
+  return out;
+}
+function ouraOk() { return ouraMask((db.oura && db.oura.days) || {}, db.days); }
 function rowsAll(days, metrics, ziel, oura, screen, hcDays) {
-  const od = oura || (db.oura ? db.oura.days : {}), sc = screen || db.screen || {}, hd = hcDays || (db.hc ? db.hc.days : {});
+  const od = ouraMask(oura || (db.oura ? db.oura.days : {}), days), sc = screen || db.screen || {}, hd = hcDays || (db.hc ? db.hc.days : {});
   const dates = new Set(Object.keys(days || {}).concat(Object.keys(metrics || {}), Object.keys(od), Object.keys(sc))), rows = {};
   dates.forEach(dt => { rows[dt] = Object.assign({}, od[dt] || {}, dayRow(days[dt], metrics[dt], ziel)); });
   // Bildschirm am Abend von dt (21-3 Uhr) gehoert zur Nacht nach dt, wie bett_spaet
@@ -619,7 +636,7 @@ function fcSave(fc, t) {
 }
 /** Morgen-Abgleich für den Tag d: Prognose vom Vorabend gegen Oura. */
 function fcCheck(d) {
-  const saved = db.fc[addDays(d, -1)], x = db.oura.days[d];
+  const saved = db.fc[addDays(d, -1)], x = ouraOk()[d];
   if (!saved || !x) return [];
   return FC_TARGETS.filter(t => saved.v[t[0]] && typeof x[t[0]] === 'number').map(([k, name, unit, dec]) => {
     const s = saved.v[k], ok = x[k] >= s.lo && x[k] <= s.hi;
@@ -791,10 +808,11 @@ function ouraStats(od, date) {
 }
 const OURA_JSON_KEYS = ['schlaf_h', 'zeit_im_bett_h', 'tief_min', 'rem_min', 'leicht_min', 'wach_min', 'latenz_min', 'effizienz', 'bett_start', 'einschlafen', 'aufwachen',
   'hrv', 'ruhepuls', 'atemfrequenz', 'readiness', 'schlafscore', 'temp_abw', 'spo2', 'schritte', 'kcal_aktiv', 'bdi', 'nadir_anteil', 'teile', 'stress_hoch_min', 'gefaessalter', 'vo2max'];
-/** OURA-Block fuer den Tagesbericht oder '' (reine Funktion). */
-function ouraText(od, date) {
+/** OURA-Block fuer den Tagesbericht oder '' (reine Funktion). ok = ouraMask(od): Vergleichswerte ohne markierte Naechte. */
+function ouraText(od, date, ok = od) {
   const x = od[date]; if (!x) return '';
-  const st = ouraStats(od, date), j = { datum: date, quelle_oura: 'app' };
+  const st = ouraStats(ok, date), bad = ok[date].schlaf_unvollstaendig === true, j = { datum: date, quelle_oura: 'app' };
+  if (bad) j.schlaf_unvollstaendig = true;
   OURA_JSON_KEYS.forEach(k => { if (x[k] !== undefined) j[k] = x[k]; });
   if (st.hrv7 != null) j.hrv_7t = st.hrv7;
   if (st.band) j.hrv_normalband = [st.band.lo, st.band.hi];
@@ -814,6 +832,7 @@ function ouraText(od, date) {
   if (x.hrv != null) b.push('HRV ' + x.hrv + ' ms'); if (x.ruhepuls != null) b.push('Ruhepuls ' + x.ruhepuls);
   if (x.readiness != null) b.push('Readiness ' + x.readiness); if (x.temp_abw != null) b.push('Temperatur ' + (x.temp_abw > 0 ? '+' : '') + x.temp_abw);
   if (b.length) L.push(b.join(' · '));
+  if (bad) L.push('Ring saß locker: Diese Nacht zählt in keinem Trend');
   if (st.band) L.push('HRV 7 Tage ' + (st.hrv7 != null ? st.hrv7 : '–') + ' ms · Normalband ' + st.band.lo + '–' + st.band.hi + ' ms');
   if (st.marks.length) L.push('Markierungen: ' + st.marks.join('; '));
   return L.join('\n') + '\n\nOURA-JSON-START\n' + JSON.stringify(j) + '\nOURA-JSON-ENDE';
@@ -961,8 +980,10 @@ function scSettingsCard() {
 function ouraHomeCard() {
   const s = ouraStatus(), x = db.oura.days[cur];
   if (!s || (!s.connected && !x)) return '';
-  if (!x) return '<div class="card"><h2>Oura</h2><div class="muted small">' + (ouraBusy ? 'Hole Daten …' : db.oura.err ? esc(db.oura.err) : 'Für diesen Tag noch keine Werte.') + '</div></div>';
-  const st = ouraStats(db.oura.days, cur), v = (n, u, l) => n == null ? '' : '<div><div class="big" style="font-size:20px">' + n + '<span class="small muted">' + u + '</span></div><div class="muted small">' + l + '</div></div>';
+  const bad = getDay().schlaf_unvollstaendig === true, ring = '<div class="chips" style="margin-top:8px">' + chip((bad ? '✓ ' : '') + 'Ring saß locker', bad ? 'on' : '', 'ringlocker', '') + '</div>' +
+    (bad ? '<div class="small" style="margin-top:6px;color:var(--warn)">Diese Nacht zählt in keiner Auswertung. Nochmal tippen nimmt es zurück.</div>' : '');
+  if (!x) return '<div class="card"><h2>Oura</h2><div class="muted small">' + (ouraBusy ? 'Hole Daten …' : db.oura.err ? esc(db.oura.err) : 'Für diesen Tag noch keine Werte.') + '</div>' + ring + '</div>';
+  const okO = ouraOk(), st = ouraStats(okO, cur), v = (n, u, l) => n == null ? '' : '<div><div class="big" style="font-size:20px">' + n + '<span class="small muted">' + u + '</span></div><div class="muted small">' + l + '</div></div>';
   let h = '<div class="card"><h2>Oura · Nacht' + (x.bett_start ? ' ' + esc(x.bett_start) + '–' + esc(x.aufwachen) : '') + '</h2>' +
     '<div class="row" style="justify-content:space-between;text-align:center">' + v(x.schlaf_h, ' h', 'Schlaf') + v(x.effizienz, ' %', 'Effizienz') + v(x.latenz_min, ' min', 'Einschlafen') + v(x.hrv, ' ms', 'HRV') + v(x.ruhepuls, '', 'Ruhepuls') + '</div>';
   const info = [];
@@ -971,10 +992,10 @@ function ouraHomeCard() {
   if (x.readiness != null) info.push('Readiness ' + x.readiness);
   if (info.length) h += '<div class="muted small" style="margin-top:8px">' + info.join(' · ') + '</div>';
   if (st.marks.length) h += '<div class="small" style="margin-top:6px;color:var(--warn)">' + st.marks.map(esc).join('<br>') + '</div>';
-  h += baseDevHtml(baseDev(db.oura.days, cur));
+  h += baseDevHtml(baseDev(okO, cur));
   if (x.nadir_zeit) h += '<div class="row small" style="margin-top:6px"><span class="muted grow">Puls-Tiefpunkt ' + esc(x.nadir_zeit) + (x.nadir_h != null ? ' (' + hFmt(x.nadir_h) + ' nach dem Zubettgehen)' : '') + '</span><button class="ghost small" data-a="go" data-v="tief">Oura tief ›</button></div>';
   if (cur === today() && (db.oura.gaps || []).length) { const g = ouraGaps(db.oura.gaps); h += '<div class="small muted" style="margin-top:6px">Letzter Abruf unvollständig: ' + esc(g.text) + (g.retry ? '. Wird gleich nachgeholt.' : '.') + '</div>'; }
-  return h + '</div>';
+  return h + ring + '</div>';
 }
 function ouraSettingsCard() {
   const s = ouraStatus();
@@ -1042,11 +1063,11 @@ function publishSoon() { publishHistorySoon(); if (typeof remindPush === 'functi
 // eine App mit Daniels Signatur (.../history).
 function stripJson(t) { return String(t || '').replace(/\n*([A-Z]+)-JSON-START[\s\S]*?\1-JSON-ENDE\n*/g, '\n').trim(); }
 function historyJson(inboxOf) {
-  const rows = rowsAll(db.days, db.metrics, db.settings.ziel), out = {};
+  const rows = rowsAll(db.days, db.metrics, db.settings.ziel), okO = ouraOk(), out = {};
   for (const dt of Object.keys(rows).sort()) {
     const x = { row: rows[dt] }, d = db.days[dt];
     if (d && Object.keys(dayJson(d)).length > 1) x.hl = stripJson(logText(d, db.settings.ziel));
-    const o = ouraText(db.oura.days || {}, dt); if (o) x.oura = stripJson(o);
+    const o = ouraText(db.oura.days || {}, dt, okO); if (o) x.oura = stripJson(o);
     if (x.hl || x.oura || Object.keys(x.row).length) out[dt] = x;
   }
   for (let i = 0; i < 14; i++) {
@@ -1425,6 +1446,7 @@ const ACT = {
   prev() { cur = addDays(cur, -1); follow = false; render('home'); },
   next() { if (cur < today()) { cur = addDays(cur, 1); follow = cur === today(); render('home'); } },
   flag(k) { mut(d => { const v = cycle(d[k]); if (v === undefined) delete d[k]; else d[k] = v; }); },
+  ringlocker() { mut(d => { d.schlaf_unvollstaendig = d.schlaf_unvollstaendig !== true; }); },   // false statt loeschen, damit der Analyzer die Ruecknahme sieht
   allno() { mut(d => FLAGS.forEach(f => { if (f[2] && d[f[0]] === undefined) d[f[0]] = false; })); },
   tpl(i) { const t = db.settings.vorlagen[+i]; if (t) mut(d => d.mahlzeiten.push(Object.assign({ zeit: nowHM(), was: t.was, protein_g: t.g }, typeof t.b === 'number' ? { ballast_g: t.b } : {}))); },
   eout(v) { insOut = v; render('essen'); },
@@ -1742,7 +1764,7 @@ function fiberDay(d) {
 })();
 /** Woche bis einschliesslich end (7 Tage): Kennzahlen wie im Wochencheck. */
 function essenWeek(end) {
-  const ds = Array.from({ length: 7 }, (_, i) => addDays(end, i - 6)), z = db.settings.ziel, od = db.oura.days || {};
+  const ds = Array.from({ length: 7 }, (_, i) => addDays(end, i - 6)), z = db.settings.ziel, od = ouraOk();
   const P = [], B = [], fen = [], gap = []; let pOk = 0, floh = 0, fett = 0, alk = 0, eintr = 0, bEst = 0;
   for (const dt of ds) {
     const d = db.days[dt]; if (!d) continue;
@@ -1823,7 +1845,7 @@ function kaLatest(key, asOf, days) {
 }
 /** Median eines Oura-Feldes der letzten n Tage bis asOf (mind. min Werte). */
 function kaOura(key, asOf, n, min) {
-  const od = db.oura.days || {}, v = []; let last = null;
+  const od = ouraOk(), v = []; let last = null;
   for (let i = 0; i < n; i++) { const d = addDays(asOf, -i), x = od[d]; if (x && typeof x[key] === 'number' && x[key] > 0) { v.push(x[key]); if (!last) last = d; } }
   return v.length >= min ? { v: kaMedian(v), n: v.length, date: last } : null;
 }
@@ -2177,7 +2199,7 @@ const deN = (v, dig) => v == null ? '–' : (dig ? (Math.round(v * 10 ** dig) / 
 /** Kennzahlen der Woche ab Montag mo (rein bis auf die gespeicherten Daten). */
 function wkStats(mo, rows) {
   rows = rows || rowsAll(db.days, db.metrics, db.settings.ziel);
-  const ds = Array.from({ length: 7 }, (_, i) => addDays(mo, i)), od = db.oura.days || {}, z = db.settings.ziel;
+  const ds = Array.from({ length: 7 }, (_, i) => addDays(mo, i)), od = ouraOk(), z = db.settings.ziel;
   const av = a => a.length ? mean(a) : null, num = (dt, k) => { const r = rows[dt]; return r && typeof r[k] === 'number' ? r[k] : null; };
   const col = (k, dsx) => (dsx || ds).map(dt => num(dt, k)).filter(v => v != null);
   const cnt = (k, dsx) => (dsx || ds).filter(dt => rows[dt] && rows[dt][k] === true).length;
@@ -2190,7 +2212,7 @@ function wkStats(mo, rows) {
   s.schlaf = av(col('schlaf_h')); s.tief = av(col('tief_min')); s.rem = av(col('rem_min')); s.readiness = av(col('readiness')); s.hrv = av(col('hrv'));
   s.latenz = av(col('latenz_min')); s.eff = av(col('effizienz')); s.ruhepuls = av(col('ruhepuls'));
   s.schlafArbeit = av(ds.slice(0, 5).map(dt => od[dt] && od[dt].schlaf_h).filter(v => v > 0));   // Naechte vor Mo–Fr
-  s.ausgeschl = ds.filter(dt => od[dt] && od[dt].schlaf_unvollstaendig === true).length;
+  s.ausgeschl = cnt('schlaf_unvollstaendig');
   s.gewicht = av(col('gewicht')); s.protein = av(col('protein_g')); s.pTage = ds.filter(dt => num(dt, 'protein_g') != null && num(dt, 'protein_g') >= z).length;
   s.pFehl = ds.filter(dt => num(dt, 'protein_g') != null && num(dt, 'protein_g') < z).length;
   const ae = workdays.map(dt => db.days[dt] && db.days[dt].arbeitsende).filter(Boolean).map(toH);
@@ -2246,7 +2268,7 @@ function wkLevers(s, prev, rank) {
 }
 /** Ausreisser: Naechte, deren HRV oder Readiness deutlich vom eigenen Normalband abweicht. */
 function wkOutliers(mo) {
-  const od = db.oura.days || {}, out = [];
+  const od = ouraOk(), out = [];
   for (let i = 0; i < 7; i++) {
     const dt = addDays(mo, i), x = od[dt]; if (!x) continue;
     const b = ouraBand(od, dt);
@@ -2292,7 +2314,7 @@ let wkSel = null;
 const SP_BETT = { 0: '23:30', 1: '23:30', 2: '23:30', 3: '23:30', 4: '23:30', 5: '00:45', 6: '00:45' }, SP_AUF = { 6: '09:00', 0: '08:00' }, SP_TOL_BETT = 15, SP_TOL_AUF = 30;
 function spMin(hm, night) { const p = String(hm).split(':'); let m = +p[0] * 60 + +p[1]; if (night && m < 720) m += 1440; return m; }
 function spWeek(mo, od) {
-  od = od || (db.oura ? db.oura.days : {});
+  od = od || ouraOk();
   const days = [];
   for (let i = 0; i < 7; i++) {
     const e = addDays(mo, i), m = addDays(e, 1), n = od[m] || {}, x = { abend: e, morgen: m, bettZiel: SP_BETT[wd(e)], aufZiel: SP_AUF[wd(m)] || null };
@@ -2324,7 +2346,7 @@ function viewWoche() {
   };
   h += '<div class="card"><h2>Schlaf & Erholung</h2>' + big('Schlaf Ø', s.schlaf, p.schlaf, ' h', 1, 1) + big('Einschlafdauer Ø', s.latenz, p.latenz, ' min', 0, -1) + big('Effizienz Ø', s.eff, p.eff, ' %', 0, 1) +
     big('Readiness Ø', s.readiness, p.readiness, '', 0, 1) + big('HRV Ø', s.hrv, p.hrv, ' ms', 0, 1) + big('Ruhepuls Ø', s.ruhepuls, p.ruhepuls, '', 0, -1) +
-    '<div class="muted small" style="margin-top:4px">Pfeil: gegen die Vorwoche.</div></div>';
+    '<div class="muted small" style="margin-top:4px">Pfeil: gegen die Vorwoche.' + (s.ausgeschl ? ' ' + s.ausgeschl + (s.ausgeschl === 1 ? ' Nacht' : ' Nächte') + ' ausgeschlossen (Ring saß locker).' : '') + '</div></div>';
   const sp = spWeek(wkSel);
   if (sp.bettN) h += '<div class="card"><h2>Schlafplan</h2>' + sp.days.filter(x => x.bett || x.auf).map(x =>
     '<div class="item"><div class="grow">' + WD[wd(x.abend)] + ' → ' + WD[wd(x.morgen)] + '<div class="muted small">Bett bis ' + x.bettZiel + (x.aufZiel ? ' · auf bis ' + x.aufZiel : '') + '</div></div>' +
@@ -2989,9 +3011,10 @@ function tfText(nt, rh, ld, to) {
 }
 
 function viewTief() {
-  const od = db.oura.days || {}, rows = rowsAll(db.days, db.metrics, db.settings.ziel), last = Object.keys(od).filter(d => od[d].schlaf_h != null).sort().pop();
+  const od = ouraOk(), rows = rowsAll(db.days, db.metrics, db.settings.ziel), last = Object.keys(od).filter(d => od[d].schlaf_h != null).sort().pop();
   if (!last) { view.innerHTML = '<div class="card"><h2>Oura tief</h2><div class="muted small">Noch keine Oura-Daten. In den Einstellungen mit Oura verbinden.</div></div>'; return; }
   const to = last, bed = db.settings.schlafBedarf || 7.5, nt = tfNight(od, rows, to), rh = tfRhythm(od, to, bed), ld = tfLoadStats(od, rows, today());
+  const kc = Object.fromEntries(Object.entries(db.ouraK).filter(([d]) => !(od[d] && od[d].schlaf_unvollstaendig)));
   let h = '';
   // 1) Nachtkurven
   h += '<div class="card"><h2>Nachtkurven</h2>';
@@ -3000,7 +3023,7 @@ function viewTief() {
     h += '<div class="row"><div class="grow"><div class="big" style="font-size:22px">' + esc(nt.last.nadir_zeit || '–') + '</div><div class="muted small">Puls-Tiefpunkt · ' + hFmt(nt.last.nadir_h) + ' nach dem Zubettgehen' + (nt.last.anteil != null ? ' (' + Math.round(nt.last.anteil * 100) + ' % der Nacht)' : '') + '</div></div>' +
       (nt.last.hrv_anstieg != null ? '<div style="text-align:right"><div class="big" style="font-size:22px">' + (nt.last.hrv_anstieg > 0 ? '+' : '') + nt.last.hrv_anstieg + '<span class="small muted"> ms</span></div><div class="muted small">HRV 2. gegen 1. Hälfte</div></div>' : '') + '</div>';
     if (nt.median_h != null) h += '<div class="small" style="margin-top:6px">Letzte ' + nt.n30 + ' Nächte: Tiefpunkt im Median ' + hFmt(nt.median_h) + ' nach dem Zubettgehen, in ' + nt.spaetAnteil + ' % der Nächte erst in der zweiten Hälfte' + (nt.anstieg != null ? '; HRV steigt im Schnitt um ' + nt.anstieg + ' ms zur zweiten Hälfte' : '') + '.</div>';
-    h += tfCurveSvg(tfAvgCurve(db.ouraK, to, 'hr', 30), 'Puls', true) + tfCurveSvg(tfAvgCurve(db.ouraK, to, 'hrv', 30), 'HRV in ms', false);
+    h += tfCurveSvg(tfAvgCurve(kc, to, 'hr', 30), 'Puls', true) + tfCurveSvg(tfAvgCurve(kc, to, 'hrv', 30), 'HRV in ms', false);
     h += '<div style="margin-top:8px"><b class="small">Was verschiebt deinen Tiefpunkt?</b>' + (nt.fakt.length ? nt.fakt.map(f => '<div class="item"><div class="grow">' + esc(f.label) + '<div class="muted small">' + f.nY + ' Abende mit, ' + f.nN + ' ohne · ' + hFmt(f.with) + ' gegen ' + hFmt(f.without) + '</div></div><b class="' + (f.clear ? (f.diff > 0 ? 'bad' : 'good') : 'muted') + '">' + deMin(f.diff * 60) + '</b></div>').join('')
       : '<div class="muted small">Noch zu wenige Abende mit Einträgen (je Seite mindestens ' + TF_MIN + '). Alkohol, späte Mahlzeit, Training, Stress und Arbeitsende in HealthLog abhaken füllt das.</div>') + '</div>';
     h += '<div class="muted small" style="margin-top:6px">Der Puls fällt nachts meist in der ersten Hälfte am tiefsten. Liegt der Tiefpunkt spät, war der Körper lange mit etwas beschäftigt; Oura nennt dafür vor allem späte Mahlzeiten, Alkohol, spätes Training und Stress. Die Liste zeigt nur, was in deinen eigenen Nächten zusammen auftrat (Zusammenhang, kein Beweis); farbig ab 30 min Unterschied und klar über dem üblichen Schwanken.</div>';
@@ -3044,7 +3067,7 @@ function viewTief() {
 }
 Object.assign(ACT, {
   tfbedarf(v) { db.settings.schlafBedarf = +v; store(K.set, db.settings); render('tief'); },
-  tfcopy(v, el) { const od = db.oura.days || {}, rows = rowsAll(db.days, db.metrics, db.settings.ziel), to = Object.keys(od).filter(d => od[d].schlaf_h != null).sort().pop() || today();
+  tfcopy(v, el) { const od = ouraOk(), rows = rowsAll(db.days, db.metrics, db.settings.ziel), to = Object.keys(od).filter(d => od[d].schlaf_h != null).sort().pop() || today();
     copyText(tfText(tfNight(od, rows, to), tfRhythm(od, to, db.settings.schlafBedarf || 7.5), tfLoadStats(od, rows, today()), to), ok => { el.textContent = ok ? 'Kopiert ✓ Im Health-OS-Chat einfügen' : 'Kopieren fehlgeschlagen'; }); },
 });
 
@@ -3171,7 +3194,7 @@ VIEWS.history = () => {
   for (let i = 0; i < 14; i++) {
     const date = addDays(today(), -i), d = db.days[date];
     h += '<div class="item" data-a="open" data-v="' + date + '"><div class="grow">' + dLabel(date) + (i === 0 ? ' (heute)' : '') + '<div class="muted small">' +
-      (d ? (d.mahlzeiten.length ? Math.round(proteinSum(d)) + ' g Protein' : 'kein Protein') + (d.training_typ ? ' · ' + esc(d.training_typ) : '') : 'kein Eintrag') + '</div></div>' +
+      (d ? (d.mahlzeiten.length ? Math.round(proteinSum(d)) + ' g Protein' : 'kein Protein') + (d.training_typ ? ' · ' + esc(d.training_typ) : '') + (d.schlaf_unvollstaendig === true ? ' · Ring locker' : '') : 'kein Eintrag') + '</div></div>' +
       (d ? (openItems(d).length ? '<span class="muted small">' + openItems(d).length + ' offen</span>' : '<span class="good">✓</span>') : '') + '</div>';
   }
   view.innerHTML = h + '</div>';
@@ -3254,7 +3277,7 @@ VIEWS.settings = () => {
     '<div class="card"><h2>Nur HealthLog</h2><div class="row"><button class="grow" data-a="exp">Backup</button><button class="grow" data-a="imp">Einspielen</button></div><button class="block ghost" data-a="csv" style="margin-top:8px">Alle Tage als Tabelle (CSV)</button></div>' +
     remindCard() + ouraSettingsCard() + hcSettingsCard() + scSettingsCard() +
     '<div class="card"><h2>Diagnose</h2><button class="block" data-a="go" data-v="diag">Läuft alles?</button><div class="muted small" style="margin-top:6px">Oura, Hintergrundabruf, Freigaben, Lieferungen der anderen Apps und Sicherung auf einen Blick, auch als Text für Claude.</div></div>' +
-    '<div class="muted small">HealthLog v2.17.2 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
+    '<div class="muted small">HealthLog v2.18 · Daten bleiben auf dem Gerät, bis du sie kopierst (Ausnahme: der Abruf bei Oura).</div>';
 };
 
 // ---------------------------------------------------------------- Routinen (seit v1.4)
@@ -3458,7 +3481,7 @@ function jzToday() { if (db.jz.day !== today()) { db.jz.day = today(); db.jz.don
 function jzCtx(o) {
   o = o || {};
   const T = o.date || today(), h = o.hour != null ? o.hour : fcHour(), d = o.day || db.days[T] || emptyDay(T), y = o.yday || db.days[addDays(T, -1)] || {};
-  const od = o.oura || (db.oura ? db.oura.days : {}), mo = wkMonday(T), s = o.week || wkStats(mo);
+  const od = o.oura || ouraOk(), mo = wkMonday(T), s = o.week || wkStats(mo);
   const late = [0, 1].map(i => { const n = od[addDays(T, -i)]; if (!n || !n.bett_start) return null; const e = addDays(T, -i - 1); return spMin(n.bett_start, true) > spMin(SP_BETT[wd(e)], true) + SP_TOL_BETT; });
   return { T, h, wd: wd(T), d, stress: isSet(d.stress_n) ? +d.stress_n : null, elb: isSet(d.ellbogen_n) ? +d.ellbogen_n : isSet(y.ellbogen_n) ? +y.ellbogen_n : null,
     kraft: s.kraft, vier: s.vier, floh: d.flohsamen === true, spaet2: late[0] === true && late[1] === true, spaet1: late[0] === true,
@@ -3740,7 +3763,7 @@ function diagCtx() {
   const st = ouraStatus(), sd = Object.keys(db.screen || {}).sort();
   let bg = null; try { bg = NATIVE && NATIVE.ouraBgInfo ? JSON.parse(NATIVE.ouraBgInfo()) : null; } catch (e) { bg = null; }
   let nano = null; try { nano = NATIVE ? HlNano.status() : null; } catch (e) { nano = null; }
-  return { now: Date.now(), version: '2.17.2', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
+  return { now: Date.now(), version: '2.18', native: !!NATIVE, saveFail: Array.from(saveFail), storeKB: Math.round(kb / 1024),
     oura: { status: st, last: db.oura.last, bgAt: db.oura.bgAt, bg, err: db.oura.err, gaps: db.oura.gaps || [], days: Object.keys(db.oura.days).length, todayOk: !!db.oura.days[today()] },
     screen: { granted: NATIVE ? scGranted() : null, lastDay: sd[sd.length - 1] || '' }, appsAt: (db.apps || {}).at,
     inbox: NATIVE ? inboxFor(today()) : {}, bkFolder: NATIVE ? bkFolder() : null, nano };
@@ -4287,6 +4310,24 @@ function hlTestsRun() {
     const err = importText(JSON.stringify(old)); let act = null; try { act = jwActive().length; } catch (e) { act = String(e); }
     importText(full); db.kalter = svKa; saveKa();
     t('Import: Körper-Alter ohne Programme (Export aus 2.6)', err === null && act === 0, act); }
+  { // 2.18: Ring sass locker
+    const T = '2026-12-10', od = {}, days = {}; for (let i = 0; i < 40; i++) od[addDays(T, -i)] = { hrv: 45 + i % 3, ruhepuls: 52, readiness: 80, schlaf_h: 7, bett_start: '23:10', aufwachen: '06:30', zeit_im_bett_h: 7.3, schritte: 8000, nadir_h: 2 };
+    Object.assign(od[T], { hrv: 12, ruhepuls: 70, temp_abw: 0.9 }); days[T] = { datum: T, mahlzeiten: [], schlaf_unvollstaendig: true };
+    const raw = JSON.stringify(od), ok = ouraMask(od, days), rw = rowsAll(days, {}, 135, od, {}, {});
+    t('Ring locker: Nachtwerte raus, Schritte bleiben, Rohwerte unverändert', rw[T].hrv === undefined && rw[T].schlaf_h === undefined && rw[T].readiness === undefined && rw[T].schritte === 8000 && rw[T].schlaf_unvollstaendig === true && rw[addDays(T, -1)].bett_spaet === undefined && rw[addDays(T, -2)].bett_spaet === false && JSON.stringify(od) === raw && ouraMask(od, {}) === od, JSON.stringify(rw[T]));
+    const a = ouraText(od, T), b = ouraText(od, T, ok), bj = JSON.parse(b.split('OURA-JSON-START\n')[1].split('\nOURA-JSON-ENDE')[0]);
+    t('Ring locker: OURA-Block mit Hinweis, ohne Einbruch-Nacht', a.includes('Einbruch-Nacht') && !a.includes('Ring') && !b.includes('Einbruch-Nacht') && b.includes('Ring saß locker') && bj.schlaf_unvollstaendig === true && bj.hrv === 12 && bj.hrv_7t >= 45, b);
+    const un = { datum: T, mahlzeiten: [], schlaf_unvollstaendig: false };
+    t('Ring locker: im HEALTHLOG-Text, Rücknahme als false, keine Pflicht', dayJson(days[T]).schlaf_unvollstaendig === true && logText(days[T], 135).includes('Ring saß locker') && dayJson(un).schlaf_unvollstaendig === false && !logText(un, 135).includes('Ring') && !('schlaf_unvollstaendig' in dayJson(emptyDay(T))) && !openItems(emptyDay(T)).some(x => /Ring/.test(x)));
+    const svD = db.days, svO = db.oura.days, svC = cur, svF = db.fc, svR = window.HL_FAKE_OURA; db.days = {}; db.oura.days = od; cur = T; window.HL_FAKE_OURA = {};
+    db.fc = { [addDays(T, -1)]: { for: T, at: 1, v: { hrv: { p: 45, lo: 40, hi: 50 } } } };
+    const mo = wkMonday(T), s0 = wkStats(mo), o0 = wkOutliers(mo).length, c0 = fcCheck(T).length, k0 = kaOura('hrv', T, 1, 1), card0 = ouraHomeCard();
+    ACT.ringlocker(); const s1 = wkStats(mo), card1 = ouraHomeCard(), o1 = wkOutliers(mo).length, c1 = fcCheck(T).length, k1 = kaOura('hrv', T, 1, 1), tief = (viewTief(), db.days[T].schlaf_unvollstaendig);
+    ACT.ringlocker(); const s2 = wkStats(mo);
+    t('Ring locker: Knopf schließt die Nacht in Woche, Ausreißern, Prognose-Abgleich und Körper-Alter aus und wieder ein', s0.ausgeschl === 0 && s1.ausgeschl === 1 && s1.hrv > 44 && s0.hrv < 40 && wkLine(s1).includes('Nächte ausgeschlossen 1') && o0 === 1 && o1 === 0 && c0 === 1 && c1 === 0 && k0 && !k1 && tief === true && s2.ausgeschl === 0 && s2.hrv === s0.hrv,
+      JSON.stringify([s0.hrv, s1.hrv, s1.ausgeschl, o0, o1, c0, c1]));
+    t('Ring locker: Karte zeigt Werte und Zustand', card0.includes('Ring saß locker') && !card0.includes('zählt in keiner') && card1.includes('✓ Ring saß locker') && card1.includes('zählt in keiner') && card1.includes('12') && !card1.includes('Einbruch'), card1);
+    db.days = svD; db.oura.days = svO; cur = svC; db.fc = svF; if (svR === undefined) delete window.HL_FAKE_OURA; else window.HL_FAKE_OURA = svR; store(K.days, db.days); }
   t('Import lehnt Fremddaten ab', importText('{"app":"sehkraft","days":{}}') !== null && importText('x') !== null);
   console.log('Selbsttest: ' + ok + ' OK, ' + fail + ' Fehler');
   return { ok, fail };

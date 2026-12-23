@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.18 (code 40) – 2026-12-23
+
+**Knopf „Ring saß locker“** auf der Oura-Karte (Startseite, je Tag; gemeint ist die Nacht vor diesem Tag, auch rückwirkend über die Tagespfeile oder den Verlauf).
+- Eine markierte Nacht zählt in keiner Auswertung: Wochenbilanz, „Was hilft?“, Schlaf-Top-5, Experimente, Studien, Prognose, Normalband, Basis-Abweichung, Ausreißer, Schlafplan, Körper-Alter, „Oura tief“, Jahr und CSV. Schritte, Aktivität und Trainings des Tages zählen weiter. Vorher stand „Nächte ausgeschlossen“ immer auf 0, weil niemand das Feld setzen konnte.
+- Die Oura-Werte bleiben gespeichert und auf der Karte sichtbar; nochmal tippen nimmt die Markierung zurück (`ouraMask`, `ouraOk`).
+- Feld `schlaf_unvollstaendig` im HEALTHLOG- und OURA-Block (das kennt der Debrief-Skill schon); eine Rücknahme geht als `false` raus. Dazu je eine lesbare Zeile.
+- Morgenblatt holt seine Werte direkt aus dem Oura-Speicher und kennt die Markierung nicht.
+- Selbsttest 163/163, im Browser mit erfundenen Nächten angesehen. Am Gerät ungetestet.
+
 ## 2.17.2 (code 39) – 2026-12-22
 
 **Oura im Hintergrund** lief seit dem 14.12. nicht mehr. Am Handy ausgelesen: Der Wecker löst dreimal täglich aus, der Abruf bricht aber nach 0,25 s ohne Netz ab, weil Android für HealthLog die Hintergrunddaten im Mobilfunk sperrt.
